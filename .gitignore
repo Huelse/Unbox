@@ -1,0 +1,12 @@
+__pycache__/
+.DS_Store
+*.fpk
+*.db
+
+# 本地开发运行目录（模拟 TRIM_PKGVAR / TRIM_PKGTMP 等）
+.devrun/
+# 打包暂存目录，由 scripts/build.sh 生成
+build/
+# 7zz 二进制由 scripts/build.sh 按架构放入，源文件在 7-zip/ 下
+app/bin/7zz
+dist/
