@@ -56,6 +56,12 @@ def user_roots(uid):
     return roots
 
 
+class DirectoryGrantRequired(PermissionError):
+    def __init__(self, directory):
+        super().__init__('请先在飞牛中授权压缩包所在目录')
+        self.directory = directory
+
+
 class Access:
     def __init__(self, uid):
         self.uid = uid
@@ -68,8 +74,12 @@ class Access:
                 raise
 
     def __call__(self, path, write=False, replace=False):
-        if (not path.startswith('/') or path.startswith('//') or os.path.normpath(path) != path
-                or not any(path == root or path.startswith(root + '/') for root in self.roots)):
+        if not path.startswith('/') or path.startswith('//') or os.path.normpath(path) != path:
+            raise PermissionError('路径无效，请重新选择')
+        if not any(path == root or path.startswith(root + '/') for root in self.roots):
+            parent = os.path.dirname(path)
+            if not write and parent != '/' and path.lower().endswith(FORMATS):
+                raise DirectoryGrantRequired(parent)
             raise PermissionError('请先在飞牛中授权此目录')
         rights = check_acl(self.uid, [path]).get(path, {})
         if (not rights.get('readable') or write and not rights.get('writable')

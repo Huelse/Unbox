@@ -14,9 +14,10 @@ from pathlib import Path
 from socketserver import ThreadingUnixStreamServer
 from urllib.parse import parse_qs, quote, urlsplit
 
-from access import Access
-from archives import PASSWORD_ERROR, open_archive
+from access import Access, DirectoryGrantRequired
+from archives import PASSWORD_ERROR, archive_folder, open_archive
 from cache import IndexCache
+from security import validate_dest
 from tasks import Tasks
 
 APP = Path(__file__).resolve().parents[1]
@@ -93,9 +94,18 @@ class Service:
             access(dest, True)
             names = data.get('names', [])
             policy = data.get('policy', 'skip')
+            create_folder = data.get('create_folder', False)
+            if type(create_folder) is not bool:
+                raise ValueError('新建文件夹选项无效')
             if not isinstance(names, list) or policy not in ('skip', 'rename', 'overwrite'):
                 raise ValueError('选择或冲突策略无效')
-            params.update(dest=dest, policy=policy, names=[string(n) for n in names], refresh=True)
+            if create_folder:
+                folder = archive_folder(params)
+                if not folder:
+                    raise ValueError('压缩包名称不能用作文件夹名')
+                dest = validate_dest(folder, dest)
+            params.update(dest=dest, create_folder=create_folder, policy=policy,
+                          names=[string(n) for n in names], refresh=True)
             return self.tasks.submit(uid, params, passwords)
         if action == 'download':
             name = string(data.get('name'))
@@ -111,7 +121,9 @@ class Service:
             if type(offset) is not int or offset < 0:
                 raise ValueError('分页位置无效')
             with open_archive(params, passwords, access, self.cache, self.tasks.tmp) as archive:
-                return archive.tree.page(string(data.get('folder', '')), offset, archive.compressed)
+                page = archive.tree.page(string(data.get('folder', '')), offset, archive.compressed)
+                page['folder_name'] = archive_folder(params)
+                return page
         raise ValueError('未知操作')
 
     @contextmanager
@@ -230,6 +242,8 @@ class Handler(BaseHTTPRequestHandler):
                 if len(body) != length:
                     raise ValueError(PASSWORD_ERROR)
             self.respond(body, mime=mime)
+        except DirectoryGrantRequired as exc:
+            return self.respond(dict(error=str(exc), authorize_dir=exc.directory), 403)
         except PermissionError as exc:
             status, message = 403, str(exc) if not exc.errno else '目录权限不足'
         except (zipfile.BadZipFile, tarfile.TarError, UnicodeError):

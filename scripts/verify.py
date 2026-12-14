@@ -12,7 +12,8 @@ def verify(arch, platform, machine):
         lines = package.extractfile('manifest').read().decode().splitlines()
         pairs = (line.split('=', 1) for line in lines if '=' in line)
         manifest = {key.strip(): value.strip() for key, value in pairs}
-        assert manifest['platform'] == platform and manifest['appname'] == 'Unbox'
+        assert manifest['platform'] == platform
+        assert manifest['appname'] == manifest['display_name'] == 'Unbox'
         assert package.getmember('cmd/main').mode & 0o111
         payload = io.BytesIO(package.extractfile('app.tgz').read())
     with tarfile.open(fileobj=payload) as app:

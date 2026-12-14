@@ -7,7 +7,7 @@ body {height:100vh;height:100dvh}
 header,.bar,.heading,.actions,footer,nav,.jobline {display:flex;align-items:center;gap:10px}
 header {background:#fff;border-bottom:1px solid var(--line);padding:14px 26px;gap:12px}
 h1 {font:700 22px/1.3 system-ui;letter-spacing:-.7px}
-.divider {width:1px;height:20px;background:var(--line);margin:0 4px}
+#title:not(:empty) {border-left:1px solid var(--line);padding-left:16px;margin-left:4px}
 #title,#current,#stats,.heading h2,.name span,.jobline strong {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #title {flex:1;color:#556580;font-size:15px}
 #active {background:var(--blue);color:white;border-radius:12px;padding:0 6px;font-size:12px}
@@ -28,12 +28,19 @@ main {flex:1;padding:20px}
 #home h2 {font-size:26px;letter-spacing:1px;margin:20px 0 6px}
 #home p {color:var(--muted);font-size:15px}
 #start {height:46px;padding:0 34px;font-size:16px;border-radius:10px;margin:26px 0 16px}
+.archive-button[aria-busy=true] {opacity:1;cursor:wait}
+.archive-button[aria-busy=true] i {display:none}
+.archive-button[aria-busy=true]::before {content:"";width:.9em;height:.9em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin {to {transform:rotate(360deg)}}
+.elapsed {font-variant-numeric:tabular-nums}
+.elapsed:empty {display:none}
+#loadingName {max-width:min(560px,90%);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 small {font-size:13px;color:#7b8ba4}
 #workspace {display:grid;grid-template-columns:clamp(200px,21%,310px) minmax(0,1fr);flex:1;min-height:0;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 4px 16px #28458306}
 aside {border-right:1px solid var(--line);padding:22px 12px;background:#fbfcff}
 h3 {margin:0 12px 16px;font-size:14px;color:var(--muted)}
 #tree,.scroll,#jobs,#locations,#viewer {overflow:auto;flex:1}
-#tree button,#locations button,.name,nav button,.link,button[data-close],#clear {background:transparent;border-color:transparent;box-shadow:none}
+#tree button,#locations button,.name,nav button,.link,.heading button[data-close],#clear {background:transparent;border-color:transparent;box-shadow:none}
 #tree button,#locations button,.name {width:100%;justify-content:flex-start;overflow:hidden}
 #tree button {height:38px;color:#475977;font-weight:400}
 #tree button.selected {color:var(--blue);background:#e9f0ff;font-weight:600}
@@ -66,12 +73,20 @@ dialog::backdrop {background:#13213d55}
 .heading,.actions {padding:16px 22px;justify-content:space-between}
 .heading {border-bottom:1px solid var(--line)}
 .heading h2 {font-size:17px}
-button[data-close] {font-size:24px;height:30px;width:30px;color:var(--muted)}
+#grant p {margin:16px 22px 0;overflow-wrap:anywhere}
+#grantPath {color:var(--muted)}
+.heading button[data-close] {font-size:24px;height:30px;width:30px;padding:0;color:var(--muted)}
 .actions {justify-content:flex-end;border-top:1px solid var(--line);margin-top:14px}
+.actions button[data-close] {min-width:72px}
 label,#secret,#unlock small {display:block;margin:18px 22px 8px}
 #secret {width:calc(100% - 44px);margin-top:8px}
 #unlock small {margin-top:6px}
 label select,label button {display:block;margin-top:6px;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.folder-option {display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:10px}
+.folder-option input {margin:0;flex:none}
+.folder-option:has(:disabled) {cursor:default;color:var(--muted)}
+#folderPreview {display:flex;align-items:flex-start;gap:8px;margin:10px 22px 0;padding:10px 12px;background:#f4f7fc;border-radius:8px;overflow-wrap:anywhere;color:#415575;font-size:13px}
+#folderPreview i {margin-top:1px}
 #files,#history {width:min(620px,94vw)}
 #files .bar {padding:12px 18px;color:var(--muted)}
 #locations {min-height:160px;max-height:48vh;padding:10px 16px}
@@ -83,11 +98,37 @@ label select,label button {display:block;margin-top:6px;width:100%;text-align:le
 pre {font:14px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:20px;text-align:left}
 pre b {color:#265bd0}
 #jobs {padding:0 22px}
-article {padding:18px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+article {--tone:#285fdc;--tint:#edf4ff;--bar:linear-gradient(90deg,#3665ed,#53a9ff);padding:20px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 article:last-child {border:0}
-.jobline strong {flex:1}
+article[data-state=done] {--tone:#087c61;--tint:#e6f8f1;--bar:linear-gradient(90deg,#10a889,#33c69a)}
+article:is([data-state=pending],[data-state=canceled]) {--tone:#65758c;--tint:#f0f3f8;--bar:#99a9bd}
+article:is([data-state=failed],[data-state=bomb_suspected]) {--tone:#c34030;--tint:#fff0ed;--bar:#ed7968}
+.jobline strong {flex:1;font-size:15px}
+.job-state {display:flex;align-items:center;gap:6px;color:var(--tone);background:var(--tint);font-size:12px;font-weight:600;border-radius:20px;padding:3px 10px;white-space:nowrap}
+.job-state::before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+article[data-state=done] .job-state::before {width:8px;height:4px;border:solid currentColor;border-width:0 0 2px 2px;background:none;border-radius:0;transform:translateY(-1px) rotate(-45deg)}
 article p {color:var(--muted);font-size:13px}
-progress {width:100%;height:8px;accent-color:var(--blue);margin:8px 0}
+.job-dest {margin-top:5px;user-select:all}
+.job-progress,.job-bottom {display:flex;align-items:center;gap:12px;font-variant-numeric:tabular-nums}
+.job-progress {margin:11px 0}
+.track {flex:1;overflow:hidden;height:9px;border-radius:20px;background:#eaf0f8}
+.fill {position:relative;height:100%;border-radius:inherit;background:var(--bar);overflow:hidden;transition:width .65s ease-out}
+.percent {color:var(--tone);font-weight:600;font-size:13px}
+.percent:empty {display:none}
+article[data-state=running] .fill::after {content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 28%,#ffffff70 50%,transparent 72%);animation:shine 1.8s linear infinite}
+.track:not([aria-valuenow]) .fill {width:36%;animation:travel 1.45s ease-in-out infinite alternate}
+@keyframes shine {from {transform:translateX(-100%)} to {transform:translateX(100%)}}
+@keyframes travel {from {transform:translateX(-45%)} to {transform:translateX(225%)}}
+@media(prefers-reduced-motion:reduce){
+  .archive-button[aria-busy=true]::before {animation:none}
+  .track .fill,.track:not([aria-valuenow]) .fill,article[data-state=running] .fill::after {animation:none;transition:none}
+}
+.job-notes:not(:empty) {margin-bottom:12px}
+.job-bottom {flex-wrap:wrap;gap:8px}
+.job-bottom button {margin-left:auto;height:32px;font-size:13px}
+.job-bottom .open-dest {color:#285fdc;background:#f4f8ff;border-color:#cbdcff}
+.open-dest i[data-icon=folder] {color:inherit}
+.open-dest svg {width:16px;height:16px}
 .error {color:#ba442c}
 #toast {position:fixed;inset:auto 0 30px;margin:0 auto;border:0;background:#20304bef;border-radius:10px;box-shadow:0 6px 24px #1232;color:#fff;padding:11px 20px;width:fit-content;max-width:90vw;z-index:9}
 #toast:empty {display:none}
@@ -101,10 +142,11 @@ progress {width:100%;height:8px;accent-color:var(--blue);margin:8px 0}
 }
 @media(max-width:580px){
   header {flex-wrap:wrap}
-  #title,.divider {display:none}
+  #title {display:none}
   h1 {margin-right:auto;font-size:18px}
   header img {width:30px;height:30px}
   #tasks,#open {font-size:13px}
+  #open[aria-busy=true] span:first-of-type {display:none}
   .bar .spacer {display:none}
   th:nth-child(3) {width:78px}
   th:last-child {width:64px}
@@ -112,6 +154,8 @@ progress {width:100%;height:8px;accent-color:var(--blue);margin:8px 0}
   td,th {padding:0 4px}
   .name {gap:5px}
   .actions {padding:12px}
+  #files .actions {gap:6px;flex-wrap:wrap}
+  #jobs {padding:0 16px}
   #stats {min-width:0}
   footer {flex-wrap:wrap}
 }

@@ -91,11 +91,23 @@ class Output:
         self.checked = set()
         self.next_check = 64 << 20
 
-    def prepare(self, entries):
-        self.authorize(self.root, True)
-        with directory(self.root):
-            pass
-        self.checked.add(self.root)
+    def prepare(self, entries, create_folder=False):
+        base = os.path.dirname(self.root) if create_folder else self.root
+        self.authorize(base, True)
+        disk_root = base
+        needs_folder = False
+        with directory(base) as fd:
+            if create_folder:
+                name = os.path.basename(self.root)
+                validate_dest(name, base)
+                existing = info(fd, name)
+                if existing is None:
+                    needs_folder = True
+                else:
+                    if not stat.S_ISDIR(existing.st_mode):
+                        raise SecurityError('同名文件已存在，无法新建文件夹')
+                    self.authorize(self.root, True)
+                    disk_root = self.root
         total = 0
         for entry in entries:
             self.task.check()
@@ -106,13 +118,16 @@ class Output:
             if path in self.sources:
                 raise SecurityError('不能覆盖源压缩包')
             total += entry['size']
-        if total > shutil.disk_usage(self.root).free:
+        if total > shutil.disk_usage(disk_root).free:
             raise SecurityError('目标磁盘剩余空间不足')
         self.task.total = total
+        if needs_folder:
+            self.task.check()
+            self.make_dirs(self.root, base)
 
-    def make_dirs(self, path):
-        parent = self.root
-        for part in Path(path).relative_to(self.root).parts:
+    def make_dirs(self, path, parent=None):
+        parent = parent or self.root
+        for part in Path(path).relative_to(parent).parts:
             child = validate_dest(part, parent)
             with directory(parent) as fd:
                 current = info(fd, part)

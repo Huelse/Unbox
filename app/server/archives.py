@@ -21,6 +21,20 @@ FORMATS = ('.zip', '.7z', '.rar', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2'
 PASSWORD_ERROR = '压缩包损坏、缺少分卷或密码不正确，请检查后重试'
 
 
+def archive_folder(params):
+    """Use the innermost archive's basename, without a compound or volume suffix."""
+    source = params['nested'][-1]['name'] if params['nested'] else params['path']
+    name = os.path.basename(source)
+    suffix = re.search(r'\.part0*1\.rar\Z', name, re.I)
+    if suffix:
+        stem = name[:suffix.start()]
+    else:
+        stem = next((name[:-len(ext)] for ext in FORMATS if name.lower().endswith(ext)), '')
+    if stem in ('', '.', '..') or '\\' in stem or re.match('[A-Za-z]:', stem):
+        return None
+    return stem
+
+
 def volumes(path):
     """Expose only recognized sibling volumes. Each one gets its own ACL check."""
     parent, name = os.path.split(path)

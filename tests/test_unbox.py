@@ -207,6 +207,42 @@ class TestCase(unittest.TestCase):
                 acl('/etc/other')
             self.assertEqual(acl.browse(str(self.root))['entries'][0]['path'], str(self.dest))
 
+    def test_file_entry_matches_supported_formats(self):
+        entry = json.loads((ROOT / 'app/ui/config').read_text())['.url']['Unbox.Application']
+        self.assertEqual(entry['title'], 'Unbox')
+        self.assertIn('display_name = Unbox', (ROOT / 'manifest').read_text().splitlines())
+        self.assertCountEqual(entry['fileTypes'], [ext[1:] for ext in archives.FORMATS])
+
+    @patch.dict(os.environ, {'TRIM_DATA_ACCESSIBLE_PATHS': ''})
+    @patch.object(access, 'check_acl')
+    @patch.object(access, 'user_roots')
+    def test_open_archive_requests_parent_and_rechecks_acl(self, roots, acl):
+        self.source = self.root / '中文 归档.ZIP'
+        self.source.write_bytes(make_zip({'sample.txt':'sample'}))
+        self.service.access = self.service.tasks.access_factory = access.Access
+        roots.return_value = []
+        with self.assertRaises(access.DirectoryGrantRequired) as missing:
+            self.call()
+        self.assertEqual(missing.exception.directory, str(self.root))
+        acl.assert_not_called()
+        for path in ['/test.zip', '/vol1/../other/test.zip', 'relative/test.zip', '/vol1/test.bin']:
+            with self.subTest(path=path), self.assertRaises(PermissionError) as denied:
+                self.call(path=path)
+            self.assertNotIsInstance(denied.exception, access.DirectoryGrantRequired)
+
+        roots.return_value = [str(self.root)]
+        acl.return_value = {}
+        with self.assertRaises(PermissionError) as denied:
+            self.call()
+        self.assertNotIsInstance(denied.exception, access.DirectoryGrantRequired)
+        acl.return_value = {str(self.source): dict(readable=True), str(self.root): dict(readable=True)}
+        self.assertEqual(self.call()['entries'][0]['name'], 'sample.txt')
+        with self.assertRaises(PermissionError):
+            self.call('extract', dest=str(self.root))
+        acl.return_value[str(self.root)]['writable'] = True
+        self.extract(dest=str(self.root))
+        self.assertEqual((self.root / 'sample.txt').read_text(), 'sample')
+
     def test_cache_lru(self):
         cache = IndexCache(self.root / 'index.db')
         for i in range(200):
@@ -221,9 +257,14 @@ class TestCase(unittest.TestCase):
     def test_gateway(self):
         self.source.write_bytes(make_zip({'file':'sample'}))
         sock = str(self.root / 'gateway.sock')
+
+        def require_directory(path):
+            raise access.DirectoryGrantRequired(os.path.dirname(path))
+
+        self.service.access = lambda uid: require_directory if uid == 41 else allow
         with server.ThreadingUnixStreamServer(sock, server.Handler) as gateway:
             gateway.service = self.service
-            for uid, status in [('',403),('bad',403),('42',200)]:
+            for uid, status in [('',403),('bad',403),('41',403),('42',200)]:
                 with closing(http.client.HTTPConnection('localhost')) as client:
                     client.sock = socket.socket(socket.AF_UNIX)
                     client.sock.connect(sock)
@@ -233,8 +274,13 @@ class TestCase(unittest.TestCase):
                                    {'X-Trim-Userid':uid, 'X-Unbox':'1'})
                     response = client.getresponse()
                     self.assertEqual(response.status, status)
+                    data = json.load(response)
+                    if uid == '41':
+                        self.assertEqual(data['authorize_dir'], str(self.root))
+                    else:
+                        self.assertNotIn('authorize_dir', data)
                     if status == 200:
-                        self.assertEqual(json.load(response)['entries'][0]['name'], 'file')
+                        self.assertEqual(data['entries'][0]['name'], 'file')
                     thread.join()
 
     def test_paging_and_refresh(self):
@@ -247,7 +293,76 @@ class TestCase(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'rebuilt'):
                 self.call(refresh=1)
 
+    def test_archive_folder_names(self):
+        for name, expected in [('归档.V2.tar.gz', '归档.V2'), ('图集.PART01.RAR', '图集'),
+                               ('Backup.zip.001', 'Backup'), ('Backup.7z.001', 'Backup'),
+                               ('test.TAR.XZ', 'test'), ('data.tar.bz2', 'data'),
+                               ('...zip', None), ('bad\\path.zip', None), ('.zip', None)]:
+            with self.subTest(name=name):
+                self.assertEqual(archives.archive_folder(dict(path='/vol1/' + name, nested=[])), expected)
+
+    def test_extract_to_archive_folder(self):
+        self.source = self.root / '项目.v2.ZIP'
+        self.source.write_bytes(make_zip({'dir/a':'data', 'b':'other'}))
+        self.assertEqual(self.call()['folder_name'], '项目.v2')
+        target = self.dest / '项目.v2'
+        result = self.extract(create_folder=True, names=['dir'], folder_name='../ignored')
+        self.assertEqual(result['dest'], str(target))
+        self.assertEqual((target / 'dir/a').read_text(), 'data')
+        self.assertFalse((target / 'b').exists())
+        self.extract(create_folder=True, policy='rename')
+        self.assertEqual((target / 'dir/a (1)').read_text(), 'data')
+        self.assertTrue((target / 'b').is_file())
+        self.assertEqual(self.extract(create_folder=False, names=['b'])['dest'], str(self.dest))
+        self.assertTrue((self.dest / 'b').is_file())
+
+    def test_nested_archive_folder(self):
+        self.source.write_bytes(make_zip({'dir/内层.zip':make_zip({'file':'nested'})}))
+        nested = [dict(name='dir/内层.zip')]
+        self.assertEqual(self.call(nested=nested)['folder_name'], '内层')
+        self.extract(nested=nested, create_folder=True)
+        self.assertEqual((self.dest / '内层/file').read_text(), 'nested')
+
+    def test_archive_folder_rejects_unsafe_or_inaccessible_destinations(self):
+        self.source.write_bytes(make_zip({'file':'test'}))
+        target = self.dest / 'sample'
+        with self.assertRaises(ValueError):
+            self.call('extract', create_folder='../other')
+        target.symlink_to(self.root)
+        with self.assertRaises(SecurityError):
+            self.call('extract', create_folder=True)
+        target.unlink()
+        target.write_text('original')
+        self.extract('failed', create_folder=True, policy='overwrite')
+        self.assertEqual(target.read_text(), 'original')
+        target.unlink()
+        target.mkdir()
+
+        def deny_target(path, write=False):
+            if path == str(target) and write:
+                raise PermissionError('禁止写入子目录')
+
+        self.service.tasks.access_factory = lambda uid: deny_target
+        self.assertEqual(self.extract('failed', create_folder=True)['error'], '禁止写入子目录')
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_failed_task_removes_only_new_archive_folder(self):
+        self.source.write_bytes(make_zip({'file':'test'}))
+        target = self.dest / 'sample'
+        with patch.object(Output, 'write', side_effect=OSError('write failed')):
+            self.extract('failed', create_folder=True)
+            self.assertFalse(target.exists())
+            target.mkdir()
+            self.extract('failed', create_folder=True)
+            self.assertTrue(target.is_dir())
+
     def test_real_cancel_permission_and_cleanup(self):
+        self.check_cancel_cleanup(create_folder=False)
+
+    def test_cancel_rolls_back_archive_folder(self):
+        self.check_cancel_cleanup(create_folder=True)
+
+    def check_cancel_cleanup(self, create_folder):
         self.source.write_bytes(make_zip({'first':'a','next':'b'}))
         started = threading.Event()
         resume = threading.Event()
@@ -259,10 +374,16 @@ class TestCase(unittest.TestCase):
             resume.wait(5)
 
         with patch.object(Output, 'write', wait_after_first):
-            task = self.call('extract')
+            task = self.call('extract', create_folder=create_folder)
             try:
                 self.assertTrue(started.wait(5))
-                self.assertEqual(self.call('tasks')[0]['state'], 'running')
+                target = self.dest / 'sample' if create_folder else self.dest
+                self.assertTrue((target / 'first').is_file())
+                active = self.call('tasks')[0]
+                self.assertEqual(active['state'], 'running')
+                self.assertEqual(active['dest'], str(target))
+                with self.assertRaisesRegex(ValueError, '已有解压任务'):
+                    self.call('extract', dest=str(target))
                 with self.assertRaises(ValueError):
                     self.call('cancel', uid=2, **task)
                 self.call('cancel', **task)
@@ -278,6 +399,7 @@ class TestCase(unittest.TestCase):
         with patch('security.shutil.disk_usage') as usage:
             usage.return_value.free = 2
             self.assertIn('空间不足', self.extract('failed')['error'])
+            self.assertIn('空间不足', self.extract('failed', create_folder=True)['error'])
         self.assertFalse(list(self.dest.iterdir()))
 
     def test_interrupted_task_and_stale_temp(self):

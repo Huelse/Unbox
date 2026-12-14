@@ -1,14 +1,19 @@
 {
   ".url": {
     "Unbox.Application": {
-      "title": "压缩包预览",
+      "title": "Unbox",
       "icon": "images/icon_{0}.png",
       "type": "iframe",
       "protocol": "",
       "gatewayPrefix": "/app/Unbox",
       "gatewaySocket": "app.sock",
       "url": "/app/Unbox/",
-      "allUsers": true
+      "allUsers": true,
+      "fileTypes": [
+        "zip", "7z", "rar", "tar",
+        "tar.gz", "tgz", "tar.bz2", "tbz2", "tar.xz", "txz",
+        "7z.001", "zip.001"
+      ]
     }
   }
 }
