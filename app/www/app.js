@@ -1,0 +1,394 @@
+import {authorize, picker} from './picker.js'
+
+const $ = id => document.getElementById(id)
+const last = path => path.split('/').at(-1)
+const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+const session = Array.from(crypto.getRandomValues(new Uint8Array(24))).join('-')
+const paths = {
+  folder:'M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18',
+  tasks:'M10 6h11M10 12h11M10 18h11M3 6l1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2',
+  file:'M5 3h9l5 5v13H5Z M14 3v6h5 M9 13h6m-6 4h4',
+  image:'M3 4h18v16H3Z M3 16l5-5 5 5 3-3 5 5 M15 9h1',
+  download:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+  box:'M3 8l9-5 9 5v9l-9 5-9-5Z M3 8l9 5 9-5m-9 5v9M8 5l9 5',
+  lock:'M5 10h14v11H5Z M8 10V7a4 4 0 0 1 8 0v3m-4 5v2',
+  refresh:'M20 10a8 8 0 1 0-1 7M20 4v6h-6',
+  up:'M12 21V4m-7 7 7-7 7 7'
+}
+function node(tag, text, cls) {
+  const element = document.createElement(tag)
+  if (text !== undefined) element.textContent = text
+  if (cls) element.className = cls
+  return element
+}
+function icon(name, element = node('i')) {
+  element.dataset.icon = name
+  element.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + paths[name] + '"/></svg>'
+  return element
+}
+document.querySelectorAll('[data-icon]').forEach(el => icon(el.dataset.icon, el))
+document.querySelectorAll('[data-close]').forEach(el => el.onclick = () => el.closest('dialog').close())
+function button(text, action, cls) {
+  const el = node('button', text, cls)
+  el.onclick = action
+  return el
+}
+function size(bytes) {
+  const units = ['B','KB','MB','GB','TB','PB']
+  let i = 0
+  while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++ }
+  return Number(bytes.toFixed(i ? 1 : 0)) + ' ' + units[i]
+}
+
+let hideToast
+function toast(message) {
+  const el = $('toast')
+  el.textContent = message
+  el.showPopover?.()
+  clearTimeout(hideToast)
+  hideToast = setTimeout(() => { el.hidePopover?.(); el.textContent = '' }, 4500)
+}
+async function api(action, data = {}) {
+  const res = await fetch('api/' + action, {method:'POST', headers:{
+    'Content-Type':'application/json', 'X-Unbox':'1'
+  }, body:JSON.stringify({...data, session})})
+  if (res.ok && action === 'preview') return res.blob()
+  const result = await res.json().catch(() => { throw Error('飞牛服务连接失败') })
+  if (!res.ok) throw Error(result.error)
+  return result
+}
+
+let current = {path:'', nested:[], encoding:'', folder:'', offset:0}
+let page, revision = 0
+const folders = new Set()
+const selected = new Set()
+function load(changes = {}, reset = false) {
+  return openPage({...current, ...changes}, reset)
+}
+async function openPage(request, reset) {
+  const version = ++revision
+  $('workspace').inert = true
+  $('start').disabled = true
+  try {
+    const result = await api('list', request)
+    if (version !== revision) return
+    const {path, nested, folder, offset, encoding} = request
+    current = {path, nested, folder, offset, encoding}
+    page = result
+    if (reset) { selected.clear(); folders.clear() }
+    folders.add('')
+    folders.add(folder)
+    for (const row of page.entries) if (row.kind === 'dir') folders.add(row.name)
+    $('title').textContent = last(nested.at(-1)?.name || path)
+    $('title').title = path
+    $('home').hidden = true
+    $('workspace').hidden = $('open').hidden = false
+    $('encoding').value = encoding
+    $('encoding').disabled = !page.encoding_detected
+    $('encoding').options[0].text = page.encoding_detected ? '自动 · ' + page.encoding_detected.toUpperCase() : '默认编码'
+    draw()
+  } catch (err) {
+    if (version !== revision) return
+    if (err.message.includes('密码')) askPassword(request, reset, err.message)
+    else toast(err.message)
+  } finally {
+    if (version === revision) {
+      $('workspace').inert = false
+      $('start').disabled = false
+      $('encoding').value = current.encoding
+    }
+  }
+}
+function navigate(folder) { load({folder, offset:0}) }
+function isArchive(name) { return /\.(zip|rar|7z|tar|tar\.(gz|bz2|xz)|tgz|tbz2|txz)$/i.test(name) }
+function typeIcon(row) {
+  if (row.kind === 'dir') return 'folder'
+  if (isArchive(row.name)) return 'box'
+  return /\.(jpe?g|png|gif|bmp|webp)$/i.test(row.name) ? 'image' : 'file'
+}
+function enter(row) {
+  if (row.kind === 'dir') return navigate(row.name)
+  if (!isArchive(row.name)) return preview(row.name)
+  const nested = [...current.nested, {name:row.name, encoding:current.encoding}]
+  load({nested, encoding:'', folder:'', offset:0}, true)
+}
+function draw() {
+  const {folder, offset, nested, path} = current
+  const tree = $('tree')
+  tree.replaceChildren()
+  for (const f of [...folders].sort()) {
+    const item = button('', () => navigate(f), f === folder ? 'selected' : '')
+    item.style.paddingLeft = (10 + (f ? f.split('/').length * 16 : 0)) + 'px'
+    item.title = f || $('title').textContent
+    item.append(icon(f ? 'folder' : 'box'), node('span', last(item.title)))
+    tree.append(item)
+  }
+  const crumbs = $('crumbs')
+  crumbs.replaceChildren()
+  for (let i = 0; i < nested.length; i++) {
+    const outer = nested[i]
+    crumbs.append(button(last(i ? nested[i-1].name : path), () => load({
+      nested:nested.slice(0,i), encoding:outer.encoding, folder:parentOf(outer.name), offset:0
+    }, true)), '›')
+  }
+  crumbs.append(button($('title').textContent, () => navigate('')))
+  let dir = ''
+  for (const part of folder.split('/').filter(Boolean)) {
+    dir = dir ? dir + '/' + part : part
+    const dest = dir
+    crumbs.append('›', button(part, () => navigate(dest)))
+  }
+  crumbs.scrollLeft = crumbs.scrollWidth
+  $('rows').replaceChildren()
+  $('empty').hidden = page.count > 0
+  for (const row of page.entries) {
+    const tr = node('tr')
+    const check = node('input')
+    check.type = 'checkbox'
+    check.setAttribute('aria-label', '选择 ' + row.name)
+    check.checked = selected.has(row.name)
+    check.disabled = row.kind === 'link'
+    check.onchange = () => {
+      if (check.checked) selected.add(row.name)
+      else selected.delete(row.name)
+      selection()
+    }
+    const title = button('', () => enter(row), 'name')
+    title.append(icon(typeIcon(row)), node('span', last(row.name)))
+    title.title = row.name
+    if (row.encrypted) title.append(icon('lock'))
+    title.disabled = check.disabled
+    tr.insertCell().append(check)
+    tr.insertCell().append(title)
+    tr.insertCell().textContent = row.kind === 'dir' ? '—' : size(row.size)
+    const action = tr.insertCell()
+    if (row.kind === 'file') action.append(button('下载', () => download(row.name), 'link'))
+    if (row.kind === 'link') action.textContent = '已跳过'
+    $('rows').append(tr)
+  }
+  document.querySelector('.scroll').scrollTop = 0
+  $('previous').hidden = $('next').hidden = page.count <= 300
+  $('previous').disabled = offset === 0
+  $('next').disabled = offset + page.entries.length >= page.count
+  $('stats').textContent = (page.count > 300 ? (offset+1) + '–' + (offset+page.entries.length) + ' / ' : '') +
+    page.count + ' 项 · 压缩包 ' + size(page.compressed)
+  selection()
+}
+function selection() {
+  const boxes = $('rows').querySelectorAll('input:enabled')
+  const count = [...boxes].filter(el => el.checked).length
+  $('checkAll').disabled = !boxes.length
+  $('checkAll').checked = count > 0 && count === boxes.length
+  $('checkAll').indeterminate = count > 0 && count < boxes.length
+  $('extractLabel').textContent = selected.size ? '解压所选' : '全部解压'
+  $('clear').hidden = !selected.size
+  $('clear').textContent = '清除选择 (' + selected.size + ')'
+  $('download').disabled = selected.size !== 1 || folders.has([...selected][0])
+}
+$('checkAll').onchange = () => {
+  for (const el of $('rows').querySelectorAll('input:enabled')) {
+    el.checked = $('checkAll').checked
+    const name = page.entries[el.closest('tr').sectionRowIndex].name
+    if (el.checked) selected.add(name)
+    else selected.delete(name)
+  }
+  selection()
+}
+$('clear').onclick = () => { selected.clear(); draw() }
+$('previous').onclick = () => load({offset:current.offset - 300})
+$('next').onclick = () => load({offset:current.offset + 300})
+$('refresh').onclick = () => load({refresh:true, folder:'', offset:0}, true)
+$('encoding').onchange = e => load({encoding:e.target.value, folder:'', offset:0}, true)
+
+function askPassword(request, reset, message = '') {
+  delete request.password
+  $('passwordHint').textContent = message || last(request.nested.at(-1)?.name || request.path)
+  $('unlock').showModal()
+  $('passwordForm').onsubmit = event => {
+    event.preventDefault()
+    const password = $('secret').value
+    $('unlock').close()
+    openPage({...request, password}, reset)
+  }
+}
+$('unlock').onclose = () => {
+  if (!$('unlock').open) {
+    $('secret').value = ''
+    $('passwordForm').onsubmit = null
+  }
+}
+$('password').onclick = () => askPassword(current, false)
+
+async function download(name) {
+  try {
+    const {url} = await api('download', {...current, name})
+    const link = node('a')
+    link.href = url
+    link.download = last(name)
+    link.click()
+  } catch (err) {
+    if (err.message.includes('密码')) {
+      $('preview').close()
+      askPassword(current, false, err.message)
+    } else toast(err.message)
+  }
+}
+$('download').onclick = () => download([...selected][0])
+let previewURL, previewId = 0
+$('preview').onclose = () => { previewId++; if (previewURL) URL.revokeObjectURL(previewURL) }
+function textPreview(text) {
+  const pre = node('pre')
+  let cursor = 0
+  // Highlight common config keys and log levels with text nodes only.
+  for (const match of text.matchAll(/^[ \t]*(?:"[^"\r\n]{1,100}"|[\w.-]{1,100})(?=[ \t]*[:=])|\b(?:WARN|ERROR|INFO|DEBUG)\b/gm)) {
+    pre.append(text.slice(cursor, match.index), node('b', match[0]))
+    cursor = match.index + match[0].length
+    if (pre.childElementCount >= 2000) break
+  }
+  pre.append(text.slice(cursor))
+  return pre
+}
+async function preview(name) {
+  const id = ++previewId
+  $('previewName').textContent = last(name)
+  $('viewer').replaceChildren(node('p','正在读取…'))
+  $('preview').showModal()
+  $('save').onclick = () => download(name)
+  try {
+    const blob = await api('preview', {...current, name})
+    if (previewId !== id) return
+    if (blob.type.startsWith('image/')) {
+      const img = node('img')
+      img.src = previewURL = URL.createObjectURL(blob)
+      img.alt = name
+      $('viewer').replaceChildren(img)
+    } else {
+      const bytes = await blob.arrayBuffer()
+      let text
+      try { text = new TextDecoder('utf-8', {fatal:true}).decode(bytes) }
+      catch { text = new TextDecoder('gbk').decode(bytes) }
+      if (text.includes('\0')) throw Error('暂不支持预览此文件，请下载后查看')
+      if (id === previewId) $('viewer').replaceChildren(textPreview(text))
+    }
+  } catch (err) {
+    if (previewId !== id) return
+    $('viewer').replaceChildren(node('p', err.message))
+    if (err.message.includes('密码')) {
+      $('preview').close()
+      askPassword(current, false, err.message)
+    }
+  }
+}
+
+let choosingDest, locationPath, fileVersion = 0
+async function browse(path = '') {
+  const version = ++fileVersion
+  $('locations').replaceChildren(node('p','正在读取…'))
+  $('choose').disabled = $('up').disabled = true
+  $('current').textContent = path || '已授权目录'
+  try {
+    const data = await api('fs/list', {path})
+    if (version !== fileVersion) return
+    locationPath = path
+    $('up').disabled = !path
+    $('up').onclick = () => browse(data.parent)
+    $('choose').disabled = !path
+    $('locations').replaceChildren()
+    for (const item of data.entries) {
+      if (choosingDest && !item.dir) continue
+      const row = button('', () => {
+        if (item.dir) return browse(item.path)
+        $('files').close()
+        load({path:item.path, nested:[], encoding:'', folder:'', offset:0}, true)
+      })
+      row.append(icon(item.dir ? 'folder' : 'box'), node('span', path ? last(item.path) : item.path))
+      $('locations').append(row)
+    }
+    if (!$('locations').childElementCount) $('locations').append(node('p', !path ?
+      '请点击「授权新目录」选择 NAS 上的文件夹' : choosingDest ? '没有子目录' : '没有子目录或支持的压缩包'))
+  } catch (err) {
+    if (version !== fileVersion) return
+    $('locations').replaceChildren(node('p', err.message))
+    $('up').disabled = !path
+    $('up').onclick = () => browse()
+  }
+}
+function choose(dest) {
+  choosingDest = dest
+  $('fileTitle').textContent = dest ? '选择解压目录' : '选择压缩包'
+  $('choose').hidden = !dest
+  $('files').showModal()
+  browse(dest ? $('destination').textContent : '')
+}
+$('start').onclick = $('open').onclick = () => choose(false)
+picker.then(() => $('authorize').disabled = false)
+$('authorize').onclick = async () => {
+  try {
+    const path = await authorize()
+    if (path) browse(path)
+  } catch (err) { toast(err.message) }
+}
+$('choose').onclick = () => {
+  $('destination').textContent = locationPath
+  $('files').close()
+}
+$('extract').onclick = () => {
+  $('scope').textContent = selected.size ? '解压所选 ' + selected.size + ' 项' : '全部解压'
+  $('destination').textContent = parentOf(current.path)
+  $('policy').value = 'skip'
+  $('options').showModal()
+}
+$('destination').onclick = () => choose(true)
+$('submit').onclick = async () => {
+  $('submit').disabled = true
+  try {
+    await api('extract', {...current, names:[...selected], dest:$('destination').textContent, policy:$('policy').value})
+    $('options').close()
+    $('tasks').click()
+  } catch (err) { toast(err.message) }
+  finally { $('submit').disabled = false }
+}
+
+const states = {pending:'等待中',running:'解压中',done:'已完成',canceled:'已取消',failed:'失败',bomb_suspected:'疑似压缩炸弹'}
+let timer, pollId = 0
+async function poll() {
+  clearTimeout(timer)
+  const id = ++pollId
+  try {
+    const jobs = await api('tasks')
+    if (pollId !== id) return
+    const active = jobs.filter(job => ['pending','running'].includes(job.state)).length
+    $('active').hidden = !active
+    $('active').textContent = active
+    if (active || $('history').open) timer = setTimeout(poll, active ? 1000 : 5000)
+    if (!$('history').open) return
+    const list = $('jobs')
+    list.replaceChildren()
+    if (!jobs.length) list.append(node('p','暂无解压任务'))
+    for (const job of jobs) {
+      const item = node('article')
+      const line = node('div', undefined, 'jobline')
+      const title = node('strong', last(job.path))
+      title.title = job.path
+      line.append(title, node('span', states[job.state]))
+      if (['pending','running'].includes(job.state)) line.append(button('取消', async () => {
+        try { await api('cancel', {id:job.id}); poll() } catch (err) { toast(err.message) }
+      }, 'link'))
+      const progress = node('progress')
+      progress.max = job.total || 1
+      if (job.state === 'done') progress.value = progress.max
+      else if (job.total || job.state !== 'running') progress.value = job.processed
+      item.append(line, node('p', '解压到 ' + job.dest), progress,
+        node('p', size(job.processed) + ' / ' + size(job.total) + ' · ' + new Date(job.created*1000).toLocaleString()))
+      if (job.error) item.append(node('p', job.error, 'error'))
+      for (const warning of job.warnings) item.append(node('p', warning))
+      list.append(item)
+    }
+  } catch (err) {
+    if ($('history').open) toast(err.message)
+  }
+}
+$('tasks').onclick = () => { $('history').showModal(); poll() }
+poll()
+const path = new URLSearchParams(location.search).get('path')
+if (path) load({path}, true)

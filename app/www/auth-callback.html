@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>目录授权 · 压缩包预览</title>
+<p id="status">正在返回目录授权结果…</p>
+<script type="module">
+  const status = document.getElementById('status')
+  const url = location.href
+  history.replaceState(null, '', location.pathname)
+  try {
+    const {TrimApp} = await import('./vendor/trim-web-app.js')
+    // Parsing the callback URL is synchronous and needs no host connection.
+    const sdk = new TrimApp({appName:'Unbox'})
+    const result = sdk.parseAppAuthCallback(url)
+    if (!window.opener || window.opener.closed) throw Error()
+    window.opener.postMessage({type:'Unbox:auth', result}, location.origin)
+    status.textContent = '已返回授权结果，可以关闭此窗口。'
+    setTimeout(() => window.close(), 300)
+  } catch {
+    status.textContent = '无法返回授权结果，请回到压缩包预览窗口重试。'
+  }
+</script>
+</html>

@@ -1,0 +1,36 @@
+#!/bin/bash
+set -u
+pidfile="$TRIM_PKGVAR/app.pid"
+sock="$TRIM_APPDEST/app.sock"
+script="$TRIM_APPDEST/server/server.py"
+running() {
+    [[ -s "$pidfile" ]] || return 1
+    pid=$(cat "$pidfile")
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && grep -Fxzq "$script" "/proc/$pid/cmdline" 2>/dev/null
+}
+case "$1" in
+    start)
+        running && exit 0
+        umask 077
+        unlink "$sock" 2>/dev/null || true
+        /usr/bin/python3 -B "$script" >> "$TRIM_PKGVAR/app.log" 2>&1 &
+        echo "$!" > "$pidfile"
+        for i in {1..50}; do
+            sleep .1
+            running || break
+            [[ -S "$sock" ]] && exit 0
+        done
+        running && kill "$pid"
+        echo '启动失败，请检查 系统 Python 3、目录权限及 app.log' > "$TRIM_TEMP_LOGFILE"
+        exit 1 ;;
+    stop)
+        if running; then
+            kill "$pid"
+            for i in {1..100}; do running || break; sleep .1; done
+            running && exit 1
+        fi
+        unlink "$pidfile" 2>/dev/null || true
+        unlink "$sock" 2>/dev/null || true ;;
+    status) running && [[ -S "$sock" ]] || exit 3 ;;
+    *) exit 1 ;;
+esac
