@@ -89,12 +89,17 @@
   <div class="actions"><button data-close>取消</button><button id="grantConfirm" class="primary">前往飞牛授权</button></div>
 </dialog>
 <dialog id="options">
-  <div class="heading"><h2 id="scope"></h2><button data-close aria-label="关闭">×</button></div>
-  <label>解压到<button id="destination"></button></label>
-  <label class="folder-option"><input id="createFolder" type="checkbox">新建与压缩包同名的文件夹</label>
-  <div id="folderPreview" hidden><i data-icon="folder"></i><span id="targetPath"></span></div>
-  <label>遇到同名文件<select id="policy"><option value="skip">跳过</option><option value="rename">自动重命名</option><option value="overwrite">覆盖原文件</option></select></label>
-  <div class="actions"><button data-close>取消</button><button class="primary" id="submit">开始解压</button></div>
+  <form id="extractForm">
+    <div class="heading"><h2 id="scope"></h2><button type="button" data-close aria-label="关闭">×</button></div>
+    <label>解压到<button type="button" id="destination"></button></label>
+    <label class="folder-option"><input id="createFolder" type="checkbox">新建与压缩包同名的文件夹</label>
+    <div id="folderPreview" hidden><i data-icon="folder"></i><span id="targetPath"></span></div>
+    <label>遇到同名文件<select id="policy"><option value="skip">跳过</option><option value="rename">自动重命名</option><option value="overwrite">覆盖原文件</option></select></label>
+    <label id="extractPasswordField" hidden>解压密码
+      <input id="extractPassword" type="password" autocomplete="off">
+    </label>
+    <div class="actions"><button type="button" data-close>取消</button><button class="primary" id="submit">开始解压</button></div>
+  </form>
 </dialog>
 <dialog id="unlock">
   <form id="passwordForm">
