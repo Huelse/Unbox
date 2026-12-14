@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<base href="/app/Unbox/">
+<title>Unbox · 压缩包预览</title>
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <img src="logo.svg" width="36" height="36" alt=""><h1>Unbox</h1>
+  <span class="divider"></span><span id="title">压缩包预览</span>
+  <button id="open" hidden><i data-icon="folder"></i>打开压缩包</button>
+  <button id="tasks"><i data-icon="tasks"></i>解压任务<span id="active" hidden></span></button>
+</header>
+<main>
+  <section id="home">
+    <svg class="art" viewBox="0 0 320 174" aria-hidden="true">
+      <defs>
+        <linearGradient id="lid" x2=".3" y2="1"><stop stop-color="#88bcff"/><stop offset="1" stop-color="#3864ee"/></linearGradient>
+        <linearGradient id="paper" x2=".5" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#d2e6ff"/></linearGradient>
+      </defs>
+      <ellipse cx="161" cy="152" rx="102" ry="11" fill="#dfebff"/>
+      <path d="M50 66h12m-6-6v12m204 39h10m-5-5v10M234 24h10m-5-5v10" stroke="#8cb4fd" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cx="86" cy="114" r="4" fill="#accaff"/><circle cx="273" cy="59" r="3" fill="#ffbc43"/>
+      <path d="M83 55Q80 43 93 43h39l13 12h68q13 0 13 13v80H97Z" fill="#385acf"/>
+      <g transform="rotate(-12 134 78)">
+        <rect x="106" y="25" width="71" height="89" rx="8" fill="url(#paper)" stroke="#bed7ff" stroke-width="2"/>
+        <path d="M120 43h34m-34 11h42m-42 11h31" stroke="#83adff" stroke-width="5" stroke-linecap="round"/>
+      </g>
+      <g transform="rotate(10 197 73)">
+        <rect x="154" y="35" width="72" height="65" rx="8" fill="white" stroke="#bed7ff" stroke-width="2"/>
+        <rect x="161" y="42" width="58" height="48" rx="4" fill="#aae7eb"/>
+        <circle cx="202" cy="55" r="6" fill="#fff3be"/><path d="m161 78 16-17 13 15 10-9 19 16v7h-58Z" fill="#45b6ae"/>
+      </g>
+      <path d="M96 85q1-10 12-10h121q13 0 10 13l-12 54q-2 10-14 10H106q-12 0-11-12Z" fill="url(#lid)"/>
+      <path d="M167 75 160 152" stroke="#305ad6" stroke-width="18"/>
+      <path d="m164 76-3 36m9-32-3 32" stroke="#fff" stroke-width="6" stroke-dasharray="4 5"/>
+      <path d="M156 109h15l3 19q0 6-6 6h-13q-6 0-4-6Z" fill="#ffd36b"/>
+      <path d="M158 126h9" stroke="#bc7b2a" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+    <h2>打开压缩包</h2>
+    <p>直接浏览 NAS 上的文件，按需预览或解压</p>
+    <button id="start" class="primary"><i data-icon="folder"></i>选择压缩包</button>
+    <small>支持 ZIP、7Z、RAR、TAR 及分卷压缩包</small>
+  </section>
+  <section id="workspace" hidden>
+    <aside><h3>目录</h3><div id="tree"></div></aside>
+    <section class="content">
+      <div class="bar">
+        <button class="primary" id="extract"><i data-icon="box"></i><span id="extractLabel">全部解压</span></button>
+        <button id="download"><i data-icon="download"></i>下载</button>
+        <span class="spacer"></span>
+        <select id="encoding" aria-label="文件名编码">
+          <option value="">自动检测</option>
+          <option value="utf-8">UTF-8</option><option value="gbk">GBK</option><option value="big5">Big5</option>
+          <option value="shift_jis">Shift JIS</option><option value="cp866">CP866</option>
+        </select>
+        <button id="password"><i data-icon="lock"></i>密码</button>
+        <button id="refresh" title="刷新" aria-label="刷新"><i data-icon="refresh"></i></button>
+      </div>
+      <nav id="crumbs"></nav>
+      <div class="scroll">
+        <table>
+          <thead><tr><th><input type="checkbox" id="checkAll" aria-label="全选当前页"></th><th>名称</th><th>大小</th><th>操作</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p id="empty" hidden>目录为空</p>
+      </div>
+      <footer><span id="stats"></span><button id="clear" hidden></button><span class="spacer"></span>
+        <button id="previous">上一页</button><button id="next">下一页</button>
+      </footer>
+    </section>
+  </section>
+</main>
+<dialog id="files">
+  <div class="heading"><h2 id="fileTitle"></h2><button data-close aria-label="关闭">×</button></div>
+  <div class="bar"><button id="up" aria-label="上级目录"><i data-icon="up"></i></button><span id="current"></span></div>
+  <div id="locations"></div>
+  <div class="actions"><button id="authorize" disabled>授权新目录</button><span class="spacer"></span><button data-close>取消</button><button id="choose" class="primary">选择此目录</button></div>
+</dialog>
+<dialog id="options">
+  <div class="heading"><h2 id="scope"></h2><button data-close aria-label="关闭">×</button></div>
+  <label>解压到<button id="destination"></button></label>
+  <label>遇到同名文件<select id="policy"><option value="skip">跳过</option><option value="rename">自动重命名</option><option value="overwrite">覆盖原文件</option></select></label>
+  <div class="actions"><button data-close>取消</button><button class="primary" id="submit">开始解压</button></div>
+</dialog>
+<dialog id="unlock">
+  <form id="passwordForm">
+    <div class="heading"><h2>压缩包密码</h2><button type="button" data-close aria-label="关闭">×</button></div>
+    <label id="passwordHint" for="secret"></label>
+    <input id="secret" type="password" autocomplete="off" placeholder="输入密码，留空清除" autofocus>
+    <small>仅在本次会话中保留 30 分钟</small>
+    <div class="actions"><button type="button" data-close>取消</button><button class="primary">确认</button></div>
+  </form>
+</dialog>
+<dialog id="preview">
+  <div class="heading"><h2 id="previewName"></h2><button data-close aria-label="关闭">×</button></div>
+  <div id="viewer"></div>
+  <div class="actions"><button id="save"><i data-icon="download"></i>下载</button></div>
+</dialog>
+<dialog id="history">
+  <div class="heading"><h2>解压任务</h2><button data-close aria-label="关闭">×</button></div>
+  <div id="jobs"></div>
+</dialog>
+<div id="toast" role="status" popover="manual"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

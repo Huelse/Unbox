@@ -1,0 +1,16 @@
+appname = Unbox
+version = 0.1.0
+display_name = 压缩包预览
+desc = 在线浏览压缩包，预览文件，按需解压到指定目录。
+platform = x86
+source = thirdparty
+maintainer = Huelse
+maintainer_url = https://github.com/Huelse
+distributor = Huelse
+distributor_url = https://github.com/Huelse
+micro_app = true
+desktop_uidir = ui
+desktop_applaunchname = Unbox.Application
+os_min_version = 1.2.0401
+ctl_stop = true
+disable_authorization_path = false
