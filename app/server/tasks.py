@@ -67,8 +67,8 @@ class Task:
         with open_archive(self.params, self.passwords, access, cache, temp, self) as archive:
             items = archive.tree.select(self.params['names'])
             output = Output(dest, self.params['policy'], archive.source_paths, access, self)
-            output.prepare(items)
             try:
+                output.prepare(items, create_folder=self.params['create_folder'])
                 for item in items:
                     self.check()
                     if item['kind'] != 'link':

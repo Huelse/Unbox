@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <base href="/app/Unbox/">
-<title>Unbox · 压缩包预览</title>
+<title>Unbox</title>
 <link rel="icon" href="logo.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <img src="logo.svg" width="36" height="36" alt=""><h1>Unbox</h1>
-  <span class="divider"></span><span id="title">压缩包预览</span>
-  <button id="open" hidden><i data-icon="folder"></i>打开压缩包</button>
+  <span id="title"></span>
+  <button id="open" class="archive-button" hidden><i data-icon="folder"></i><span>打开压缩包</span><span class="elapsed" role="timer"></span></button>
   <button id="tasks"><i data-icon="tasks"></i>解压任务<span id="active" hidden></span></button>
 </header>
 <main>
@@ -43,8 +43,9 @@
     </svg>
     <h2>打开压缩包</h2>
     <p>直接浏览 NAS 上的文件，按需预览或解压</p>
-    <button id="start" class="primary"><i data-icon="folder"></i>选择压缩包</button>
-    <small>支持 ZIP、7Z、RAR、TAR 及分卷压缩包</small>
+    <button id="start" class="primary archive-button"><i data-icon="folder"></i><span>选择压缩包</span><span class="elapsed" role="timer"></span></button>
+    <small id="formats">支持 ZIP、7Z、RAR、TAR 及分卷压缩包</small>
+    <small id="loadingName" role="status" hidden></small>
   </section>
   <section id="workspace" hidden>
     <aside><h3>目录</h3><div id="tree"></div></aside>
@@ -81,9 +82,17 @@
   <div id="locations"></div>
   <div class="actions"><button id="authorize" disabled>授权新目录</button><span class="spacer"></span><button data-close>取消</button><button id="choose" class="primary">选择此目录</button></div>
 </dialog>
+<dialog id="grant">
+  <div class="heading"><h2>授权压缩包所在目录</h2><button data-close aria-label="关闭">×</button></div>
+  <p>授权后可打开压缩包并解压到原目录。</p>
+  <p id="grantPath"></p>
+  <div class="actions"><button data-close>取消</button><button id="grantConfirm" class="primary">前往飞牛授权</button></div>
+</dialog>
 <dialog id="options">
   <div class="heading"><h2 id="scope"></h2><button data-close aria-label="关闭">×</button></div>
   <label>解压到<button id="destination"></button></label>
+  <label class="folder-option"><input id="createFolder" type="checkbox">新建与压缩包同名的文件夹</label>
+  <div id="folderPreview" hidden><i data-icon="folder"></i><span id="targetPath"></span></div>
   <label>遇到同名文件<select id="policy"><option value="skip">跳过</option><option value="rename">自动重命名</option><option value="overwrite">覆盖原文件</option></select></label>
   <div class="actions"><button data-close>取消</button><button class="primary" id="submit">开始解压</button></div>
 </dialog>
@@ -105,6 +114,18 @@
   <div class="heading"><h2>解压任务</h2><button data-close aria-label="关闭">×</button></div>
   <div id="jobs"></div>
 </dialog>
+<template id="jobTemplate">
+  <article>
+    <div class="jobline"><strong></strong><span class="job-state"></span></div>
+    <p class="job-dest"></p>
+    <div class="job-progress">
+      <div class="track" role="progressbar"><div class="fill"></div></div>
+      <span class="percent" aria-hidden="true"></span>
+    </div>
+    <div class="job-notes"></div>
+    <div class="job-bottom"><p class="job-meta"></p></div>
+  </article>
+</template>
 <div id="toast" role="status" popover="manual"></div>
 <script type="module" src="app.js"></script>
 </body>

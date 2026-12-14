@@ -1,6 +1,6 @@
 appname = Unbox
 version = 0.1.0
-display_name = 压缩包预览
+display_name = Unbox
 desc = 在线浏览压缩包，预览文件，按需解压到指定目录。
 platform = x86
 source = thirdparty

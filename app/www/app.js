@@ -1,4 +1,4 @@
-import {authorize, picker} from './picker.js'
+import {authorize, authorizeDirectory, picker} from './picker.js'
 
 const $ = id => document.getElementById(id)
 const last = path => path.split('/').at(-1)
@@ -54,7 +54,11 @@ async function api(action, data = {}) {
   }, body:JSON.stringify({...data, session})})
   if (res.ok && action === 'preview') return res.blob()
   const result = await res.json().catch(() => { throw Error('飞牛服务连接失败') })
-  if (!res.ok) throw Error(result.error)
+  if (!res.ok) {
+    const error = Error(result.error)
+    if (res.status === 403) error.authorizeDir = result.authorize_dir
+    throw error
+  }
   return result
 }
 
@@ -65,12 +69,68 @@ const selected = new Set()
 function load(changes = {}, reset = false) {
   return openPage({...current, ...changes}, reset)
 }
+let loadingTimer
+function setLoading(name) {
+  clearInterval(loadingTimer)
+  const busy = Boolean(name)
+  $('workspace').inert = busy
+  $('start').disabled = $('open').disabled = busy
+  $('formats').hidden = busy
+  $('loadingName').hidden = !busy
+  if (!busy) {
+    for (const id of ['start','open']) {
+      const button = $(id)
+      button.removeAttribute('aria-busy')
+      button.querySelector('span').textContent = id === 'start' ? '选择压缩包' : '打开压缩包'
+      button.querySelector('.elapsed').textContent = ''
+    }
+    $('loadingName').textContent = ''
+    return
+  }
+  const start = performance.now()
+  const button = $('home').hidden ? $('open') : $('start')
+  const timer = button.querySelector('.elapsed')
+  const tick = () => {
+    const seconds = Math.floor((performance.now() - start) / 1000)
+    const elapsed = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':')
+    if (timer.textContent === elapsed) return
+    timer.textContent = elapsed
+    button.setAttribute('aria-busy', 'true')
+    button.querySelector('span').textContent = '正在读取'
+  }
+  $('loadingName').textContent = name
+  if (!$('home').hidden) tick()
+  // Fast cached directory changes should not flash the header spinner.
+  loadingTimer = setInterval(tick, 250)
+}
+function confirmDirectory(path) {
+  const dialog = $('grant')
+  $('grantPath').textContent = path
+  return new Promise(resolve => {
+    dialog.onclose = () => resolve(false)
+    $('grantConfirm').onclick = () => {
+      dialog.close()
+      resolve(true)
+    }
+    dialog.showModal()
+  })
+}
+async function listArchive(request, version) {
+  try {
+    return await api('list', request)
+  } catch (err) {
+    const parent = parentOf(request.path)
+    if (version !== revision || !parent || err.authorizeDir !== parent) throw err
+    if (!await authorizeDirectory(parent, confirmDirectory)) throw Error('未授权压缩包所在目录')
+    // Re-read grants and ACLs once on the server, even after SDK success.
+    if (version === revision) return api('list', request)
+  }
+}
 async function openPage(request, reset) {
   const version = ++revision
-  $('workspace').inert = true
-  $('start').disabled = true
+  setLoading(last(request.nested.at(-1)?.name || request.path))
   try {
-    const result = await api('list', request)
+    const result = await listArchive(request, version)
     if (version !== revision) return
     const {path, nested, folder, offset, encoding} = request
     current = {path, nested, folder, offset, encoding}
@@ -93,8 +153,7 @@ async function openPage(request, reset) {
     else toast(err.message)
   } finally {
     if (version === revision) {
-      $('workspace').inert = false
-      $('start').disabled = false
+      setLoading(null)
       $('encoding').value = current.encoding
     }
   }
@@ -330,11 +389,21 @@ $('authorize').onclick = async () => {
 }
 $('choose').onclick = () => {
   $('destination').textContent = locationPath
+  updateDestination()
   $('files').close()
 }
+function updateDestination() {
+  const create = $('createFolder').checked
+  $('folderPreview').hidden = !create
+  $('targetPath').textContent = create ? $('destination').textContent + '/' + page.folder_name : ''
+}
+$('createFolder').onchange = updateDestination
 $('extract').onclick = () => {
   $('scope').textContent = selected.size ? '解压所选 ' + selected.size + ' 项' : '全部解压'
   $('destination').textContent = parentOf(current.path)
+  $('createFolder').checked = false
+  $('createFolder').disabled = !page.folder_name
+  updateDestination()
   $('policy').value = 'skip'
   $('options').showModal()
 }
@@ -342,7 +411,8 @@ $('destination').onclick = () => choose(true)
 $('submit').onclick = async () => {
   $('submit').disabled = true
   try {
-    await api('extract', {...current, names:[...selected], dest:$('destination').textContent, policy:$('policy').value})
+    await api('extract', {...current, names:[...selected], dest:$('destination').textContent,
+      create_folder:$('createFolder').checked, policy:$('policy').value})
     $('options').close()
     $('tasks').click()
   } catch (err) { toast(err.message) }
@@ -350,6 +420,91 @@ $('submit').onclick = async () => {
 }
 
 const states = {pending:'等待中',running:'解压中',done:'已完成',canceled:'已取消',failed:'失败',bomb_suspected:'疑似压缩炸弹'}
+async function openDestination(dest) {
+  try {
+    const sdk = await picker
+    if (!sdk?.openFileManager || sdk.isStandaloneWeb) {
+      toast('请在飞牛桌面或客户端中打开目标目录')
+      return
+    }
+    await sdk.openFileManager(dest)
+  } catch {
+    toast('无法打开目标目录，请检查目录是否存在及访问权限')
+  }
+}
+
+function createJob(job) {
+  const item = $('jobTemplate').content.firstElementChild.cloneNode(true)
+  item.dataset.id = job.id
+  const title = item.querySelector('strong')
+  title.textContent = last(job.path)
+  title.title = job.path
+  item.querySelector('.job-dest').textContent = '解压到 ' + job.dest
+  item.querySelector('.track').setAttribute('aria-label', title.textContent + ' 解压进度')
+  return item
+}
+
+function updateJob(item, job) {
+  const done = job.state === 'done'
+  if (item.dataset.state !== job.state) {
+    item.dataset.state = job.state
+    item.querySelector('.job-state').textContent = states[job.state]
+    const bottom = item.querySelector('.job-bottom')
+    bottom.querySelector('button')?.remove()
+    if (done) {
+      const open = button('打开目标目录', () => openDestination(job.dest), 'open-dest')
+      open.prepend(icon('folder'))
+      bottom.append(open)
+    } else if (job.state === 'pending' || job.state === 'running') {
+      const cancel = button('取消', async () => {
+        cancel.disabled = true
+        try {
+          await api('cancel', {id:job.id})
+          cancel.textContent = '取消中…'
+          poll()
+        } catch (err) {
+          cancel.disabled = false
+          toast(err.message)
+        }
+      })
+      bottom.append(cancel)
+    }
+  }
+
+  const track = item.querySelector('.track')
+  const unknown = job.state === 'running' && !job.total
+  const value = done ? 100 : job.total ? Math.min(100, job.processed * 100 / job.total) : 0
+  const percent = Math.floor(value)
+  if (unknown) track.removeAttribute('aria-valuenow')
+  else track.setAttribute('aria-valuenow', percent)
+  item.querySelector('.fill').style.width = unknown ? '' : value + '%'
+  item.querySelector('.percent').textContent = unknown ? '' : percent + '%'
+  const amount = unknown ? '正在读取压缩包' : size(job.processed) + ' / ' + size(job.total)
+  item.querySelector('.job-meta').textContent = amount + ' · ' + new Date(job.created*1000).toLocaleString()
+  const notes = item.querySelector('.job-notes')
+  notes.replaceChildren()
+  if (job.error) notes.append(node('p', job.error, 'error'))
+  for (const warning of job.warnings) notes.append(node('p', warning))
+}
+
+function renderJobs(jobs) {
+  const list = $('jobs')
+  if (!jobs.length) {
+    list.replaceChildren(node('p','暂无解压任务'))
+    return
+  }
+  // Keep each progress animation and focused action alive between polls.
+  const previous = new Map([...list.children].map(item => [item.dataset.id, item]))
+  jobs.forEach((job, index) => {
+    const item = previous.get(job.id) || createJob(job)
+    previous.delete(job.id)
+    updateJob(item, job)
+    const current = list.children.item(index)
+    if (current !== item) list.insertBefore(item, current)
+  })
+  for (const item of previous.values()) item.remove()
+}
+
 let timer, pollId = 0
 async function poll() {
   clearTimeout(timer)
@@ -361,31 +516,12 @@ async function poll() {
     $('active').hidden = !active
     $('active').textContent = active
     if (active || $('history').open) timer = setTimeout(poll, active ? 1000 : 5000)
-    if (!$('history').open) return
-    const list = $('jobs')
-    list.replaceChildren()
-    if (!jobs.length) list.append(node('p','暂无解压任务'))
-    for (const job of jobs) {
-      const item = node('article')
-      const line = node('div', undefined, 'jobline')
-      const title = node('strong', last(job.path))
-      title.title = job.path
-      line.append(title, node('span', states[job.state]))
-      if (['pending','running'].includes(job.state)) line.append(button('取消', async () => {
-        try { await api('cancel', {id:job.id}); poll() } catch (err) { toast(err.message) }
-      }, 'link'))
-      const progress = node('progress')
-      progress.max = job.total || 1
-      if (job.state === 'done') progress.value = progress.max
-      else if (job.total || job.state !== 'running') progress.value = job.processed
-      item.append(line, node('p', '解压到 ' + job.dest), progress,
-        node('p', size(job.processed) + ' / ' + size(job.total) + ' · ' + new Date(job.created*1000).toLocaleString()))
-      if (job.error) item.append(node('p', job.error, 'error'))
-      for (const warning of job.warnings) item.append(node('p', warning))
-      list.append(item)
-    }
+    if ($('history').open) renderJobs(jobs)
   } catch (err) {
-    if ($('history').open) toast(err.message)
+    if (pollId === id && $('history').open) {
+      toast(err.message)
+      timer = setTimeout(poll, 5000)
+    }
   }
 }
 $('tasks').onclick = () => { $('history').showModal(); poll() }
