@@ -21,6 +21,12 @@ FORMATS = ('.zip', '.7z', '.rar', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2'
 PASSWORD_ERROR = '压缩包损坏、缺少分卷或密码不正确，请检查后重试'
 
 
+class PasswordRequired(ValueError):
+    def __init__(self, message='此文件已加密，请输入密码'):
+        super().__init__(message)
+        self.depth = None
+
+
 def archive_folder(params):
     """Use the innermost archive's basename, without a compound or volume suffix."""
     source = params['nested'][-1]['name'] if params['nested'] else params['path']
@@ -78,6 +84,10 @@ class Seven:
                     task.attach(proc)
                 listing, _ = proc.communicate(self.password, timeout=120)
                 if proc.returncode:
+                    if b'Enter password:' in listing:
+                        if self.password != b'\n':
+                            raise PasswordRequired(PASSWORD_ERROR)
+                        raise PasswordRequired()
                     raise ValueError(PASSWORD_ERROR)
             finally:
                 if proc.poll() is None:
@@ -101,7 +111,7 @@ class Seven:
         return rows
 
     @contextmanager
-    def read(self, name, task):
+    def read(self, name, task, encrypted):
         cmd = self.command('x', '-so') + [name]
         with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, pass_fds=self.fds,
@@ -113,6 +123,8 @@ class Seven:
                 proc.stdin.close()
                 yield proc.stdout
                 if proc.wait():
+                    if encrypted:
+                        raise PasswordRequired(PASSWORD_ERROR)
                     raise ValueError(PASSWORD_ERROR)
             finally:
                 if proc.poll() is None:
@@ -156,6 +168,7 @@ class Tree:
             raise ValueError('不支持该文件名编码')
         self.entries = {}
         self.folders = {'': {}}
+        self.encrypted_folders = set()
         for index, entry in enumerate(data['entries']):
             raw = entry['name']
             if self.codec:
@@ -171,6 +184,9 @@ class Tree:
             entry.update(name=name, index=index, raw=raw)
             self.entries[name] = entry
             parent = ''
+            encrypted = entry['kind'] == 'file' and entry['encrypted']
+            if encrypted:
+                self.encrypted_folders.add(parent)
             for part in name.split('/')[:-1]:
                 child = f'{parent}/{part}' if parent else part
                 if child in self.entries and self.entries[child]['kind'] != 'dir':
@@ -178,6 +194,8 @@ class Tree:
                 self.folders[parent].setdefault(child, dict(name=child, kind='dir', size=0))
                 self.folders.setdefault(child, {})
                 parent = child
+                if encrypted:
+                    self.encrypted_folders.add(parent)
             self.folders[parent][name] = entry
             if entry['kind'] == 'dir':
                 self.folders.setdefault(name, {})
@@ -186,14 +204,22 @@ class Tree:
             self.folders[folder] = sorted(children.values(), key=lambda row: (
                 row['kind'] != 'dir', row['name'].casefold()))
 
+    def requires_password(self, name):
+        if name in self.folders:
+            return name in self.encrypted_folders
+        entry = self.entries.get(name)
+        return bool(entry and entry['kind'] == 'file' and entry['encrypted'])
+
     def page(self, folder, offset, compressed):
         if folder not in self.folders:
             raise ValueError('压缩包内目录不存在')
         rows = self.folders[folder]
-        fields = ('name', 'size', 'kind', 'encrypted')
         return dict(encoding_detected=self.detected, encoding=self.codec,
                     count=len(rows), total=len(self.entries), compressed=compressed,
-                    entries=[{k: e.get(k) for k in fields} for e in rows[offset:offset + 300]])
+                    has_encrypted=self.requires_password(''),
+                    entries=[dict(name=e['name'], size=e['size'], kind=e['kind'],
+                                  encrypted=self.requires_password(e['name']))
+                             for e in rows[offset:offset + 300]])
 
     def select(self, names):
         wanted = set(names)
@@ -255,7 +281,7 @@ class Archive:
     def read(self, entry, task=None, dest=None):
         index = entry['index']
         if entry['encrypted'] and not self.password:
-            raise ValueError('此文件已加密，请输入密码')
+            raise PasswordRequired()
         if self.tree.codec:
             archive = self.open_zip()
             item = archive.infolist()[index]
@@ -267,8 +293,10 @@ class Archive:
             except NotImplementedError:
                 if self.external_names is None:
                     self.external_names = self.seven.listing(task)
-                return self.seven.read(self.external_names[index]['name'], task)
+                return self.seven.read(self.external_names[index]['name'], task, entry['encrypted'])
             except RuntimeError:
+                if entry['encrypted']:
+                    raise PasswordRequired(PASSWORD_ERROR) from None
                 raise ValueError(PASSWORD_ERROR) from None
         if self.is_tar:
             archive = self.open_tar()
@@ -278,7 +306,28 @@ class Archive:
             if dest and hasattr(tarfile, 'data_filter'):
                 tarfile.data_filter(item, dest)
             return archive.extractfile(item)
-        return self.seven.read(entry['raw'], task)
+        return self.seven.read(entry['raw'], task, entry['encrypted'])
+
+
+def nested_source(archive, name, stack, task):
+    entry = archive.tree.member(name)
+    if entry['size'] > NESTED_LIMIT:
+        raise ValueError('嵌套压缩包超过 64 MiB，请先解压')
+    inner = stack.enter_context(os.fdopen(os.memfd_create('unbox'), 'w+b'))
+    with archive.read(entry, task) as stream:
+        while True:
+            if task:
+                task.check()
+            chunk = stream.read(256 << 10)
+            if not chunk:
+                break
+            if inner.tell() + len(chunk) > entry['size']:
+                raise SecurityError('嵌套压缩包超过声明大小')
+            inner.write(chunk)
+    if inner.tell() != entry['size']:
+        raise ValueError('嵌套压缩包不完整')
+    inner.seek(0)
+    return {entry['name']: inner}
 
 
 @contextmanager
@@ -296,26 +345,14 @@ def open_archive(params, passwords, access, cache, temp, task=None):
         source_paths = set(sources)
         for depth in range(len(nested) + 1):
             codec = params['encoding'] if depth == len(nested) else nested[depth]['encoding']
-            archive = Archive(sources, passwords[depth], stack, temp, cache, key, codec, params['refresh'], task)
-            if depth == len(nested):
-                archive.source_paths = source_paths
-                yield archive
-                return
-            entry = archive.tree.member(nested[depth]['name'])
-            if entry['size'] > NESTED_LIMIT:
-                raise ValueError('嵌套压缩包超过 64 MiB，请先解压')
-            inner = stack.enter_context(os.fdopen(os.memfd_create('unbox'), 'w+b'))
-            with archive.read(entry, task) as stream:
-                while True:
-                    if task:
-                        task.check()
-                    chunk = stream.read(256 << 10)
-                    if not chunk:
-                        break
-                    if inner.tell() + len(chunk) > entry['size']:
-                        raise SecurityError('嵌套压缩包超过声明大小')
-                    inner.write(chunk)
-            if inner.tell() != entry['size']:
-                raise ValueError('嵌套压缩包不完整')
-            inner.seek(0)
-            key, sources = None, {entry['name']: inner}
+            try:
+                archive = Archive(sources, passwords[depth], stack, temp, cache, key, codec, params['refresh'], task)
+                if depth == len(nested):
+                    break
+                sources = nested_source(archive, nested[depth]['name'], stack, task)
+                key = None
+            except PasswordRequired as exc:
+                exc.depth = depth
+                raise
+        archive.source_paths = source_paths
+        yield archive

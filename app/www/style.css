@@ -79,9 +79,10 @@ dialog::backdrop {background:#13213d55}
 .actions {justify-content:flex-end;border-top:1px solid var(--line);margin-top:14px}
 .actions button[data-close] {min-width:72px}
 label,#secret,#unlock small {display:block;margin:18px 22px 8px}
+#passwordHint {overflow-wrap:anywhere}
 #secret {width:calc(100% - 44px);margin-top:8px}
 #unlock small {margin-top:6px}
-label select,label button {display:block;margin-top:6px;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis}
+label select,label button,label input[type=password] {display:block;margin-top:6px;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis}
 .folder-option {display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:10px}
 .folder-option input {margin:0;flex:none}
 .folder-option:has(:disabled) {cursor:default;color:var(--muted)}

@@ -147,6 +147,54 @@ class TestCase(unittest.TestCase):
         self.assertEqual(len(self.extract()['warnings']), 3)
         self.assertEqual(os.listdir(self.dest), ['file'])
 
+    def add_encrypted(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        subprocess.run([str(SEVEN), 'a', '-p', '-mem=AES256', '--', str(self.source), name],
+                       cwd=self.root, check=True, stdout=subprocess.DEVNULL, input=b'secret\nsecret\n')
+
+    def test_extract_requires_password_before_queue(self):
+        self.source.write_bytes(make_zip({'docs/': '', 'docs/public.txt': 'public', 'other/readme': 'ok'}))
+        self.add_encrypted('docs/sub/private.txt', b'private')
+        page = self.call()
+        self.assertTrue(page['has_encrypted'])
+        self.assertFalse(page['password_set'])
+        self.assertEqual([(e['name'], e['encrypted']) for e in page['entries']],
+                         [('docs', True), ('other', False)])
+        self.assertTrue(self.call(folder='other')['has_encrypted'])
+        self.assertTrue(self.call(folder='docs')['entries'][0]['encrypted'])
+        with patch.object(archives, 'zip_index', side_effect=AssertionError('rescanned')):
+            for names in ([], ['docs'], ['docs/sub'], ['other', 'docs/sub/private.txt']):
+                with self.subTest(names=names), self.assertRaises(archives.PasswordRequired):
+                    self.call('extract', names=names, create_folder=True, password='')
+        self.assertEqual(self.call('tasks'), [])
+        self.assertEqual(list(self.dest.iterdir()), [])
+        self.extract(names=['docs/public.txt', 'other'])
+        self.assertEqual((self.dest / 'docs/public.txt').read_text(), 'public')
+        self.extract(names=['docs/sub'], password='secret', create_folder=True)
+        self.assertEqual((self.dest / 'sample/docs/sub/private.txt').read_bytes(), b'private')
+        self.assertTrue(self.call()['password_set'])
+        self.assertFalse(self.call(session='other')['password_set'])
+        self.extract()
+        self.assertNotIn(b'secret', (self.root / 'tasks.db').read_bytes())
+        self.service.secrets.clear()
+        with self.assertRaises(archives.PasswordRequired):
+            self.call('extract')
+        self.assertEqual(len(self.call('tasks')), 3)
+
+    def test_nested_password_before_queue(self):
+        self.add_encrypted('inner.zip', make_zip({'file.txt': 'inner'}))
+        nested = [dict(name='inner.zip')]
+        for password in ('', 'wrong'):
+            with self.subTest(password=password), self.assertRaises(archives.PasswordRequired) as error:
+                self.call('extract', nested=nested, password=password, password_depth=0)
+            self.assertEqual(error.exception.depth, 0)
+        self.assertEqual(self.call('tasks'), [])
+        self.extract(nested=nested, password='secret', password_depth=0)
+        self.assertFalse(self.call(nested=nested)['password_set'])
+        self.assertEqual((self.dest / 'file.txt').read_text(), 'inner')
+
     def test_external_formats(self):
         for filename, options in [('aes.zip',['-mem=AES256']), ('encrypted.7z',['-mhe=on']),
                                   ('split.7z',['-v60b'])]:
@@ -158,6 +206,8 @@ class TestCase(unittest.TestCase):
                                stdout=subprocess.DEVNULL, cwd=self.root, check=True)
                 if 'split' in filename:
                     self.source = self.root / (filename + '.001')
+                with self.assertRaises(archives.PasswordRequired):
+                    self.call('extract')
                 self.assertEqual(self.call(password='secret')['entries'][0]['name'], text.name)
                 self.assertEqual(self.preview(text.name), b'sample')
                 self.extract(policy='overwrite')
@@ -256,6 +306,7 @@ class TestCase(unittest.TestCase):
 
     def test_gateway(self):
         self.source.write_bytes(make_zip({'file':'sample'}))
+        self.add_encrypted('private.txt', b'sample')
         sock = str(self.root / 'gateway.sock')
 
         def require_directory(path):
@@ -264,13 +315,15 @@ class TestCase(unittest.TestCase):
         self.service.access = lambda uid: require_directory if uid == 41 else allow
         with server.ThreadingUnixStreamServer(sock, server.Handler) as gateway:
             gateway.service = self.service
-            for uid, status in [('',403),('bad',403),('41',403),('42',200)]:
+            for uid, status in [('',403),('bad',403),('41',403),('42',200),('43',400)]:
                 with closing(http.client.HTTPConnection('localhost')) as client:
                     client.sock = socket.socket(socket.AF_UNIX)
                     client.sock.connect(sock)
                     thread = threading.Thread(target=gateway.handle_request)
                     thread.start()
-                    client.request('POST', '/app/Unbox/api/list?refresh=1', json.dumps(dict(path=str(self.source))),
+                    action = 'extract' if uid == '43' else 'list?refresh=1'
+                    body = dict(path=str(self.source), dest=str(self.dest))
+                    client.request('POST', '/app/Unbox/api/' + action, json.dumps(body),
                                    {'X-Trim-Userid':uid, 'X-Unbox':'1'})
                     response = client.getresponse()
                     self.assertEqual(response.status, status)
@@ -281,6 +334,10 @@ class TestCase(unittest.TestCase):
                         self.assertNotIn('authorize_dir', data)
                     if status == 200:
                         self.assertEqual(data['entries'][0]['name'], 'file')
+                        self.assertTrue(data['has_encrypted'])
+                    if uid == '43':
+                        self.assertEqual(data['code'], 'password_required')
+                        self.assertEqual(self.call('tasks', uid=43), [])
                     thread.join()
 
     def test_paging_and_refresh(self):

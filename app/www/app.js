@@ -2,6 +2,7 @@ import {authorize, authorizeDirectory, picker} from './picker.js'
 
 const $ = id => document.getElementById(id)
 const last = path => path.split('/').at(-1)
+const archiveName = (request, depth) => last(depth ? request.nested[depth - 1].name : request.path)
 const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 const session = Array.from(crypto.getRandomValues(new Uint8Array(24))).join('-')
 const paths = {
@@ -56,6 +57,8 @@ async function api(action, data = {}) {
   const result = await res.json().catch(() => { throw Error('飞牛服务连接失败') })
   if (!res.ok) {
     const error = Error(result.error)
+    error.code = result.code
+    error.passwordDepth = result.password_depth
     if (res.status === 403) error.authorizeDir = result.authorize_dir
     throw error
   }
@@ -65,7 +68,8 @@ async function api(action, data = {}) {
 let current = {path:'', nested:[], encoding:'', folder:'', offset:0}
 let page, revision = 0
 const folders = new Set()
-const selected = new Set()
+// Keep encryption flags even when selected rows are on another page.
+const selected = new Map()
 function load(changes = {}, reset = false) {
   return openPage({...current, ...changes}, reset)
 }
@@ -149,7 +153,7 @@ async function openPage(request, reset) {
     draw()
   } catch (err) {
     if (version !== revision) return
-    if (err.message.includes('密码')) askPassword(request, reset, err.message)
+    if (err.message.includes('密码')) askPassword(request, reset, err.message, err.passwordDepth)
     else toast(err.message)
   } finally {
     if (version === revision) {
@@ -208,7 +212,7 @@ function draw() {
     check.checked = selected.has(row.name)
     check.disabled = row.kind === 'link'
     check.onchange = () => {
-      if (check.checked) selected.add(row.name)
+      if (check.checked) selected.set(row.name, row.encrypted)
       else selected.delete(row.name)
       selection()
     }
@@ -242,13 +246,13 @@ function selection() {
   $('extractLabel').textContent = selected.size ? '解压所选' : '全部解压'
   $('clear').hidden = !selected.size
   $('clear').textContent = '清除选择 (' + selected.size + ')'
-  $('download').disabled = selected.size !== 1 || folders.has([...selected][0])
+  $('download').disabled = selected.size !== 1 || folders.has(selected.keys().next().value)
 }
 $('checkAll').onchange = () => {
   for (const el of $('rows').querySelectorAll('input:enabled')) {
     el.checked = $('checkAll').checked
-    const name = page.entries[el.closest('tr').sectionRowIndex].name
-    if (el.checked) selected.add(name)
+    const {name, encrypted} = page.entries[el.closest('tr').sectionRowIndex]
+    if (el.checked) selected.set(name, encrypted)
     else selected.delete(name)
   }
   selection()
@@ -259,15 +263,17 @@ $('next').onclick = () => load({offset:current.offset + 300})
 $('refresh').onclick = () => load({refresh:true, folder:'', offset:0}, true)
 $('encoding').onchange = e => load({encoding:e.target.value, folder:'', offset:0}, true)
 
-function askPassword(request, reset, message = '') {
+function askPassword(request, reset, message = '', depth = null) {
   delete request.password
-  $('passwordHint').textContent = message || last(request.nested.at(-1)?.name || request.path)
+  depth ??= request.nested.length
+  const name = archiveName(request, depth)
+  $('passwordHint').textContent = message ? name + ' · ' + message : name
   $('unlock').showModal()
   $('passwordForm').onsubmit = event => {
     event.preventDefault()
     const password = $('secret').value
     $('unlock').close()
-    openPage({...request, password}, reset)
+    openPage({...request, password, password_depth:depth}, reset)
   }
 }
 $('unlock').onclose = () => {
@@ -279,20 +285,22 @@ $('unlock').onclose = () => {
 $('password').onclick = () => askPassword(current, false)
 
 async function download(name) {
+  const request = current
   try {
-    const {url} = await api('download', {...current, name})
+    const {url} = await api('download', {...request, name})
     const link = node('a')
     link.href = url
     link.download = last(name)
     link.click()
   } catch (err) {
+    if (request !== current) return
     if (err.message.includes('密码')) {
       $('preview').close()
-      askPassword(current, false, err.message)
+      askPassword(request, false, err.message, err.passwordDepth)
     } else toast(err.message)
   }
 }
-$('download').onclick = () => download([...selected][0])
+$('download').onclick = () => download(selected.keys().next().value)
 let previewURL, previewId = 0
 $('preview').onclose = () => { previewId++; if (previewURL) URL.revokeObjectURL(previewURL) }
 function textPreview(text) {
@@ -334,7 +342,7 @@ async function preview(name) {
     $('viewer').replaceChildren(node('p', err.message))
     if (err.message.includes('密码')) {
       $('preview').close()
-      askPassword(current, false, err.message)
+      askPassword(current, false, err.message, err.passwordDepth)
     }
   }
 }
@@ -398,6 +406,23 @@ function updateDestination() {
   $('targetPath').textContent = create ? $('destination').textContent + '/' + page.folder_name : ''
 }
 $('createFolder').onchange = updateDestination
+const extractPassword = $('extractPassword')
+let passwordDepth
+function showExtractPassword(encrypted, depth = current.nested.length) {
+  passwordDepth = depth
+  const outer = depth < current.nested.length
+  $('extractPasswordField').hidden = !encrypted
+  extractPassword.value = ''
+  extractPassword.required = encrypted && (outer || !page.password_set)
+  extractPassword.placeholder = page.password_set ? '已使用会话密码，输入新密码可更换' : '所选内容已加密，请输入密码'
+  if (outer) extractPassword.placeholder = '请输入外层压缩包密码 · ' + archiveName(current, depth)
+  $('submit').disabled = extractPassword.required
+}
+extractPassword.oninput = () => { $('submit').disabled = !extractPassword.validity.valid }
+$('options').onclose = () => { extractPassword.value = '' }
+$('options').oncancel = event => {
+  if ($('extractForm').inert) event.preventDefault()
+}
 $('extract').onclick = () => {
   $('scope').textContent = selected.size ? '解压所选 ' + selected.size + ' 项' : '全部解压'
   $('destination').textContent = parentOf(current.path)
@@ -405,18 +430,41 @@ $('extract').onclick = () => {
   $('createFolder').disabled = !page.folder_name
   updateDestination()
   $('policy').value = 'skip'
+  showExtractPassword(selected.size ? [...selected.values()].some(Boolean) : page.has_encrypted)
   $('options').showModal()
+  if (extractPassword.required) extractPassword.focus()
 }
 $('destination').onclick = () => choose(true)
-$('submit').onclick = async () => {
+$('extractForm').onsubmit = async event => {
+  event.preventDefault()
+  if ($('submit').disabled) return
+  $('extractForm').inert = true
   $('submit').disabled = true
+  $('submit').textContent = '检查中…'
   try {
-    await api('extract', {...current, names:[...selected], dest:$('destination').textContent,
-      create_folder:$('createFolder').checked, policy:$('policy').value})
+    const request = {...current, names:[...selected.keys()], dest:$('destination').textContent,
+      create_folder:$('createFolder').checked, policy:$('policy').value}
+    if (!$('extractPasswordField').hidden && extractPassword.value) {
+      request.password = extractPassword.value
+      request.password_depth = passwordDepth
+    }
+    await api('extract', request)
+    if (request.password && passwordDepth === current.nested.length) page.password_set = true
     $('options').close()
     $('tasks').click()
-  } catch (err) { toast(err.message) }
-  finally { $('submit').disabled = false }
+  } catch (err) {
+    if (err.code === 'password_required') {
+      const depth = err.passwordDepth ?? current.nested.length
+      if (depth === passwordDepth && extractPassword.value) toast(err.message)
+      if (depth === current.nested.length) page.password_set = false
+      showExtractPassword(true, depth)
+    } else toast(err.message)
+  } finally {
+    $('extractForm').inert = false
+    $('submit').textContent = '开始解压'
+    $('submit').disabled = !extractPassword.validity.valid
+    if ($('options').open && extractPassword.required) extractPassword.focus()
+  }
 }
 
 const states = {pending:'等待中',running:'解压中',done:'已完成',canceled:'已取消',failed:'失败',bomb_suspected:'疑似压缩炸弹'}

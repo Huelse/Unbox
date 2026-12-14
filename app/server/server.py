@@ -15,7 +15,7 @@ from socketserver import ThreadingUnixStreamServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 from access import Access, DirectoryGrantRequired
-from archives import PASSWORD_ERROR, archive_folder, open_archive
+from archives import PASSWORD_ERROR, PasswordRequired, archive_folder, open_archive
 from cache import IndexCache
 from security import validate_dest
 from tasks import Tasks
@@ -68,12 +68,15 @@ class Service:
         with self.lock:
             if 'password' in data:
                 password = string(data['password'])
+                depth = data.get('password_depth', len(names))
+                if type(depth) is not int or not 0 <= depth <= len(names):
+                    raise ValueError('压缩包层级无效')
                 if not session or '\r' in password or '\n' in password:
                     raise ValueError('密码或会话无效')
                 if password:
-                    self.secrets[keys[-1]] = (time.monotonic() + 1800, password)
+                    self.secrets[keys[depth]] = (time.monotonic() + 1800, password)
                 else:
-                    self.secrets.pop(keys[-1], None)
+                    self.secrets.pop(keys[depth], None)
             return [self.secrets.get(k, (0, ''))[1] for k in keys]
 
     def dispatch(self, uid, action, data):
@@ -90,7 +93,6 @@ class Service:
         passwords = self.passwords(uid, params, data)
         if action == 'extract':
             dest = string(data.get('dest'))
-            access(params['path'])
             access(dest, True)
             names = data.get('names', [])
             policy = data.get('policy', 'skip')
@@ -104,14 +106,22 @@ class Service:
                 if not folder:
                     raise ValueError('压缩包名称不能用作文件夹名')
                 dest = validate_dest(folder, dest)
+            names = [string(n) for n in names]
+            # Reuse the listing for this check. The worker always opens a fresh index.
+            if all(passwords):
+                access(params['path'])
+            else:
+                with open_archive(params, passwords, access, self.cache, self.tasks.tmp) as archive:
+                    if not passwords[-1] and any(archive.tree.requires_password(n) for n in names or ['']):
+                        raise PasswordRequired()
             params.update(dest=dest, create_folder=create_folder, policy=policy,
-                          names=[string(n) for n in names], refresh=True)
+                          names=names, refresh=True)
             return self.tasks.submit(uid, params, passwords)
         if action == 'download':
             name = string(data.get('name'))
             with open_archive(params, passwords, access, self.cache, self.tasks.tmp) as archive:
                 if archive.tree.member(name)['encrypted'] and not passwords[-1]:
-                    raise ValueError('此文件已加密，请输入密码')
+                    raise PasswordRequired()
             key = secrets.token_urlsafe(24)
             with self.lock:
                 self.tickets[uid, key] = (time.monotonic() + 60, (params, passwords, name))
@@ -123,6 +133,7 @@ class Service:
             with open_archive(params, passwords, access, self.cache, self.tasks.tmp) as archive:
                 page = archive.tree.page(string(data.get('folder', '')), offset, archive.compressed)
                 page['folder_name'] = archive_folder(params)
+                page['password_set'] = bool(passwords[-1])
                 return page
         raise ValueError('未知操作')
 
@@ -248,6 +259,10 @@ class Handler(BaseHTTPRequestHandler):
             status, message = 403, str(exc) if not exc.errno else '目录权限不足'
         except (zipfile.BadZipFile, tarfile.TarError, UnicodeError):
             status, message = 400, PASSWORD_ERROR
+        except PasswordRequired as exc:
+            if not self.sent:
+                return self.respond(dict(error=str(exc), code='password_required', password_depth=exc.depth), 400)
+            return
         except ValueError as exc:
             status, message = 400, str(exc)
         except Exception:
