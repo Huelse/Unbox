@@ -1,6 +1,6 @@
 Unbox includes 7-Zip 26.06 for Linux, Copyright (C) 1999-2026 Igor Pavlov.
 See License.txt for the GNU LGPL and other applicable notices.
-The unmodified static 7zzs executable is installed as bin/7zz.
+Both unmodified static executables are installed in bin/ as x86_64.7zzs and arm64.7zzs. Unbox selects one at startup.
 
 [Source code and upstream releases](https://github.com/ip7z/7zip/releases/tag/26.06)
 

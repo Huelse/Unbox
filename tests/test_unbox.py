@@ -2,7 +2,6 @@ import http.client
 import io
 import json
 import os
-import platform
 import socket
 import sqlite3
 import subprocess
@@ -25,7 +24,19 @@ from cache import IndexCache
 from security import BombSuspected, Output, SecurityError, validate_dest
 from tasks import Task, Canceled
 
-SEVEN = ROOT / '7-zip' / ('arm64.7zzs' if platform.machine() == 'aarch64' else 'x86_64.7zzs')
+SEVEN = archives.SEVEN
+
+
+class ArchitectureTests(unittest.TestCase):
+    def test_seven_path(self):
+        for machine, filename in [('x86_64', 'x86_64.7zzs'), ('AMD64', 'x86_64.7zzs'),
+                                  ('aarch64', 'arm64.7zzs'), ('arm64', 'arm64.7zzs')]:
+            with self.subTest(machine=machine):
+                self.assertEqual(archives.seven_path(machine), ROOT / 'app/bin' / filename)
+
+    def test_unsupported_architecture(self):
+        with self.assertRaisesRegex(RuntimeError, 'armv7l'):
+            archives.seven_path('armv7l')
 
 
 def allow(*args, **kwargs):
@@ -48,9 +59,6 @@ class TestCase(unittest.TestCase):
         self.source = self.root / 'sample.zip'
         self.dest = self.root / 'out'
         self.dest.mkdir()
-        self.patch = patch.object(archives, 'SEVEN', SEVEN)
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
         self.service = server.Service(self.root, lambda uid: allow)
         self.addCleanup(self.service.tasks.stop)
 

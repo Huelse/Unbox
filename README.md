@@ -41,7 +41,7 @@
 
 1. **零第三方 Python 依赖**。只允许 Python 3.11 标准库。不写 requirements.txt。
 2. **不调用 apt / pip**。所有额外二进制随 fpk 自带。
-3. **7zz 使用自带的静态二进制**（官方 7-Zip Linux 版中的 `7zzs`，改名为 `bin/7zz` 打入包内），x86_64 与 arm64 各备一份，构建时按架构选择。
+3. **7zz 使用自带的静态二进制**（官方 7-Zip Linux 版中的 `7zzs`），同一包内包含 `bin/x86_64.7zzs` 和 `bin/arm64.7zzs`，服务启动时根据 CPU 架构自动选择。
 4. subprocess 一律 `subprocess.run/Popen` 传参数列表，**永远不用 `shell=True`**；文件路径参数前加 `--` 防止被当作选项解析。
 5. 所有解压写盘操作必须先经过 §4 的安全校验层，无例外。
 6. 用户身份只信任 fnOS 网关注入的 `X-Trim-Userid` 请求头。
@@ -112,7 +112,7 @@ def validate_dest(entry_name: str, dest_dir: str) -> str:
 
 ### 安装与操作
 
-从 `dist/` 选择符合 NAS CPU 架构的 `Unbox-x86_64.fpk` 或 `Unbox-arm64.fpk`，通过应用中心手动安装。当前 manifest 沿用 BatchRename 的最低系统版本 1.2.0401，使用系统 `/usr/bin/python3`。
+x86_64 和 ARM64 NAS 均通过应用中心手动安装 `dist/Unbox.fpk`。当前 manifest 沿用 BatchRename 的最低系统版本 1.2.0401，使用系统 `/usr/bin/python3`。
 
 1. 在飞牛文件管理器中选择用 Unbox 打开压缩包，或使用直达链接，例如 `/app/Unbox/?path=%2Fvol1%2Fdocs%2Fexample.zip`。如果所在目录尚未授权，Unbox 会申请该目录的个人授权，确认后自动打开原文件。独立浏览器需点击「前往飞牛授权」并允许弹窗。也可从 Unbox 首页点击「选择压缩包」浏览已授权目录或授权新目录。
 2. 打开大包时，按钮会显示「正在读取」和本次等待时长（分、秒）。进入目录后，点击文件名预览，点击文件夹进入子目录。可用面包屑返回外层压缩包。中文文件名显示异常时切换「自动」旁的编码下拉框。更换编码或刷新会清空勾选。
@@ -126,21 +126,20 @@ def validate_dest(entry_name: str, dest_dir: str) -> str:
 - 支持 ZIP、7z、RAR、TAR 及 gzip、bzip2、xz 压缩的 TAR。分卷放在同一目录，选择 `.7z.001`、`.zip.001`、首个 `.part01.rar` 或与 `.z01` 配套的 `.zip`。每卷独立检查读取权限。
 - 目录每页 300 项。首次打开需要扫描元数据，内存消耗随条目数增加。普通单卷的索引保存到 `TRIM_PKGVAR/index.db`，最近使用的目录树也缓存在内存中。带密码、嵌套和多卷请求绕过索引缓存。任务执行时重新读包和校验权限。
 - 文本预览上限 2 MiB，图片 20 MiB。超出时可流式下载单个文件。嵌套包用 Linux memfd 读取，每层最多 64 MiB，最多三层。密码仅保留在服务内存，按用户、页面会话和压缩包隔离，30 分钟后过期。
-- AES ZIP、7z、RAR 及分卷由随包的 [7-Zip](7-zip/README.md) 处理。7zz 使用 `-so` 将单个文件交给 Python 校验并写出，不能同时用 `-bsp1` 向标准输出打印进度。任务按实际处理字节统计，跳过的同名文件也计为已处理。固实压缩包逐文件读取可能较慢。
+- AES ZIP、7z、RAR 及分卷由随包的 [7-Zip](app/bin/README.md) 处理。7zz 使用 `-so` 将单个文件交给 Python 校验并写出，不能同时用 `-bsp1` 向标准输出打印进度。任务按实际处理字节统计，跳过的同名文件也计为已处理。固实压缩包逐文件读取可能较慢。
 - 临时输出和覆盖前的备份使用目标目录内的 `.unbox-*` 文件，要求目标文件系统支持硬链接。任务失败或取消时尝试回滚。断电或强制退出无法保证回滚，重启后会将中断的任务标记为失败，请核对目标目录和残留备份。任务历史位于 `TRIM_PKGVAR/tasks.db`。
 - 服务仅监听 `app.sock`，通过飞牛网关访问。沿用 BatchRename 的 `@trimjs/web-app` 0.7.0 浏览器模块和授权回调。后端按用户查询个人授权，并兼容 `TRIM_DATA_ACCESSIBLE_PATHS`。目录与文件 ACL 不满足要求时拒绝操作。
 
 ### 本地验证
 
-Linux 工作区需要 Git LFS、Python 3.11+、Node.js 和 fnpack。Node.js 仅用于前端语法检查。先确认 Git LFS 已检出两份 `.7zzs` 与 PNG 文件。构建脚本校验二进制摘要、设置 manifest 的平台值，并在独立暂存目录调用 fnpack。请使用脚本构建，直接在项目根目录运行 fnpack 不会选择对应的 7zz。
+Linux 工作区需要 Git LFS、Python 3.11+、Node.js 和 fnpack。Node.js 仅用于前端语法检查。先确认 Git LFS 已检出两份 `.7zzs` 与 PNG 文件。在项目根目录执行 `fnpack build` 可生成 `Unbox.fpk`。下方脚本另行校验两份二进制的摘要，在独立暂存目录打包，输出到 `dist/Unbox.fpk`。
 
 ```sh
 python3 -B -m unittest discover -s tests -v
 node --check app/www/app.js
 node --check app/www/picker.js
-scripts/build.sh x86_64
-scripts/build.sh arm64
+scripts/build.sh
 python3 -B scripts/verify.py
 ```
 
-测试使用临时目录和本地 Unix Socket。构建产物为未签名测试包。发布前仍需在 fnOS 真机验证个人授权、独立浏览器回调、多用户 ACL、解压后的文件权限、RAR 分卷及 ARM64 运行情况，并完成应用签名。
+测试使用临时目录和本地 Unix Socket。签名取决于 fnpack 的本地证书配置。发布前仍需在 fnOS 真机验证个人授权、独立浏览器回调、多用户 ACL、解压后的文件权限、RAR 分卷及 ARM64 运行情况，并确认应用签名。

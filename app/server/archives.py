@@ -1,5 +1,6 @@
 """Archive metadata and streaming readers. External tools never choose output paths."""
 import os
+import platform
 import re
 import shutil
 import stat
@@ -14,7 +15,16 @@ import encoding
 from cache import index_key
 from security import SecurityError, clean_name, regular_file, validate_dest
 
-SEVEN = Path(__file__).resolve().parents[1] / 'bin' / '7zz'
+
+def seven_path(machine):
+    names = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'arm64', 'arm64': 'arm64'}
+    arch = names.get(machine.lower())
+    if not arch:
+        raise RuntimeError(f'7-Zip 不支持当前 CPU 架构 {machine}')
+    return Path(__file__).resolve().parents[1] / 'bin' / f'{arch}.7zzs'
+
+
+SEVEN = seven_path(platform.machine())
 NESTED_LIMIT = 64 << 20
 FORMATS = ('.zip', '.7z', '.rar', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2',
            '.tar.xz', '.txz', '.7z.001', '.zip.001')
