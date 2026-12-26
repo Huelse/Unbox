@@ -83,6 +83,18 @@ class TestCase(unittest.TestCase):
             self.assertEqual(len(result), size)
             return result
 
+    def test_delete_task_history(self):
+        archive = make_zip({'first':'a'})
+        self.source.write_bytes(archive)
+        task = self.extract()
+        with self.assertRaises(ValueError):
+            self.call('tasks/delete', uid=2, id=task['id'])
+        self.assertEqual(self.call('tasks'), [task])
+        self.call('tasks/delete', id=task['id'])
+        self.assertEqual(self.call('tasks'), [])
+        self.assertEqual(self.source.read_bytes(), archive)
+        self.assertEqual((self.dest / 'first').read_text(), 'a')
+
     def test_paths(self):
         (self.dest / 'link').symlink_to(self.root)
         for name in ('', '.', '..', '../bad', '/abs', 'C:\\test', 'a/../b', 'a\\..\\b',
@@ -446,6 +458,8 @@ class TestCase(unittest.TestCase):
                 self.assertTrue((target / 'first').is_file())
                 active = self.call('tasks')[0]
                 self.assertEqual(active['state'], 'running')
+                with self.assertRaises(ValueError):
+                    self.call('tasks/delete', **task)
                 self.assertEqual(active['dest'], str(target))
                 with self.assertRaisesRegex(ValueError, '已有解压任务'):
                     self.call('extract', dest=str(target))

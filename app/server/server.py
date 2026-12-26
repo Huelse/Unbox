@@ -83,6 +83,9 @@ class Service:
         self.expire()
         if action == 'tasks':
             return self.tasks.history(uid)
+        if action == 'tasks/delete':
+            self.tasks.delete(uid, string(data.get('id')))
+            return {}
         if action == 'cancel':
             self.tasks.cancel(uid, string(data.get('id')))
             return {}

@@ -131,6 +131,12 @@ class Tasks:
             rows = conn.execute('SELECT id,result FROM tasks WHERE uid=? ORDER BY created DESC LIMIT 100', (uid,))
             return [self.active[key].snapshot() if key in self.active else json.loads(data) for key, data in rows]
 
+    def delete(self, uid, key):
+        with self.lock, closing(sqlite3.connect(self.db)) as conn, conn:
+            if key in self.active or not conn.execute(
+                    'DELETE FROM tasks WHERE id=? AND uid=?', (key, uid)).rowcount:
+                raise ValueError('任务不存在或尚未结束')
+
     def cancel(self, uid, key):
         with self.lock:
             task = self.active.get(key)

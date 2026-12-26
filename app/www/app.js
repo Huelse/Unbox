@@ -147,6 +147,8 @@ async function openPage(request, reset) {
     $('title').title = path
     $('home').hidden = true
     $('workspace').hidden = $('open').hidden = false
+    $('password').classList.toggle('encrypted', page.has_encrypted)
+    $('password').title = page.has_encrypted ? '此压缩包包含加密文件，点击设置或更改密码' : ''
     $('encoding').value = encoding
     $('encoding').disabled = !page.encoding_detected
     $('encoding').options[0].text = page.encoding_detected ? '自动 · ' + page.encoding_detected.toUpperCase() : '默认编码'
@@ -497,13 +499,9 @@ function updateJob(item, job) {
   if (item.dataset.state !== job.state) {
     item.dataset.state = job.state
     item.querySelector('.job-state').textContent = states[job.state]
-    const bottom = item.querySelector('.job-bottom')
-    bottom.querySelector('button')?.remove()
-    if (done) {
-      const open = button('打开目标目录', () => openDestination(job.dest), 'open-dest')
-      open.prepend(icon('folder'))
-      bottom.append(open)
-    } else if (job.state === 'pending' || job.state === 'running') {
+    const actions = item.querySelector('.job-actions')
+    actions.replaceChildren()
+    if (job.state === 'pending' || job.state === 'running') {
       const cancel = button('取消', async () => {
         cancel.disabled = true
         try {
@@ -515,7 +513,25 @@ function updateJob(item, job) {
           toast(err.message)
         }
       })
-      bottom.append(cancel)
+      actions.append(cancel)
+    } else {
+      if (done) {
+        const open = button('打开目标目录', () => openDestination(job.dest), 'open-dest')
+        open.prepend(icon('folder'))
+        actions.append(open)
+      }
+      const remove = button('删除记录', async () => {
+        remove.disabled = true
+        try {
+          await api('tasks/delete', {id:job.id})
+          poll()
+        } catch (err) {
+          remove.disabled = false
+          toast(err.message)
+        }
+      }, 'delete-job')
+      remove.title = '仅删除任务记录，保留压缩包和已解压文件'
+      actions.append(remove)
     }
   }
 

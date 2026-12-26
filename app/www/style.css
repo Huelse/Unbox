@@ -46,6 +46,13 @@ h3 {margin:0 12px 16px;font-size:14px;color:var(--muted)}
 #tree button.selected {color:var(--blue);background:#e9f0ff;font-weight:600}
 #tree span,#locations span {overflow:hidden;text-overflow:ellipsis}
 .bar {padding:18px 22px;border-bottom:1px solid var(--line)}
+#encoding {
+  appearance:none;
+  padding-right:33px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231c2941' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;
+  background-position:right 13px center;
+}
 .spacer {flex:1}
 nav {overflow:auto;padding:12px 17px;gap:3px;color:#94a2b8}
 nav button,footer button,.link {padding:0 7px;height:28px;color:var(--blue)}
@@ -60,10 +67,14 @@ td:first-child,th:first-child,td:last-child,th:last-child {text-align:center}
 td:nth-child(3),footer {color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 tr:hover, tr:has(input:checked) {background:#f4f8ff}
 input[type=checkbox] {width:16px;height:16px;vertical-align:middle;cursor:pointer}
-.name {padding:0;height:40px;gap:10px;font-weight:400}
+td:nth-child(2) {padding-inline:0}
+.name {padding:0 8px;height:40px;gap:10px;font-weight:400}
 i[data-icon=folder] {color:#eda730}
 i[data-icon=file],i[data-icon=image],i[data-icon=box] {color:#5680ef}
 i[data-icon=lock] {color:#8391a9}
+#password.encrypted {color:#924900;background:#fff7e5;border-color:#efb953}
+#password.encrypted i {color:inherit}
+#password.encrypted:hover {background:#ffedc2;border-color:#df960e}
 .primary i {color:white}
 .name i:first-child svg {width:22px;height:22px}
 footer {padding:12px 20px;border-top:1px solid var(--line);min-height:53px}
@@ -126,7 +137,9 @@ article[data-state=running] .fill::after {content:"";position:absolute;inset:0;b
 }
 .job-notes:not(:empty) {margin-bottom:12px}
 .job-bottom {flex-wrap:wrap;gap:8px}
-.job-bottom button {margin-left:auto;height:32px;font-size:13px}
+.job-actions {display:flex;gap:8px;margin-left:auto}
+.job-actions button {height:32px;font-size:13px}
+.delete-job:hover:not(:disabled) {color:#ba442c;background:#fff0ed;border-color:#f2c6bf}
 .job-bottom .open-dest {color:#285fdc;background:#f4f8ff;border-color:#cbdcff}
 .open-dest i[data-icon=folder] {color:inherit}
 .open-dest svg {width:16px;height:16px}
@@ -140,6 +153,7 @@ article[data-state=running] .fill::after {content:"";position:absolute;inset:0;b
   header,.bar,footer {padding:12px;gap:6px}
   .bar {flex-wrap:wrap}
   button,select {padding:0 9px}
+  #encoding {padding-right:29px;background-position:right 9px center}
 }
 @media(max-width:580px){
   header {flex-wrap:wrap}
@@ -153,7 +167,7 @@ article[data-state=running] .fill::after {content:"";position:absolute;inset:0;b
   th:last-child {width:64px}
   th:first-child {width:35px}
   td,th {padding:0 4px}
-  .name {gap:5px}
+  .name {padding-inline:6px;gap:5px}
   .actions {padding:12px}
   #files .actions {gap:6px;flex-wrap:wrap}
   #jobs {padding:0 16px}
